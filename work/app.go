@@ -50,6 +50,7 @@ type application struct {
 	east         market.Eastmoney // the search by Chinese names
 	oanda        market.Oanda     // OANDA's account: forex, metals and CFDs
 	bq           market.Biquote   // biquote.io: forex, metals and CFDs, and coins
+	dv           market.Deriv     // Deriv: synthetic indices, forex, commodities
 	tq           *market.TqSdk    // China's futures, with a 快期 account
 	postModel    func(func())     // dispatch on the main thread without requesting a window frame
 	post         func(func())     // runs fn on the main thread
@@ -133,6 +134,12 @@ type application struct {
 	bqLoading    bool
 	bqFailed     time.Time // when the list last did not come
 	bqFetch      func(context.Context) ([]byte, error)
+	dvList       []market.Instrument // Deriv's markets
+	dvByID       map[string]int      // where in dvList each ID is
+	dvKinds      map[string]string   // each of them's section in the search: dv_synthetic…
+	dvLoading    bool
+	dvFailed     time.Time // when the list last did not come
+	dvFetch      func(context.Context) ([]byte, error)
 	// The search's instrument lists, cached on disk so it works before they
 	// come. The fetchers are fields so it can be tested without a network.
 	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
@@ -343,6 +350,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		bin: bin, yahoo: market.NewYahoo(bin.HTTP), east: market.Eastmoney{HTTP: bin.HTTP}, tv: market.TVScan{HTTP: bin.HTTP},
 		oanda: market.Oanda{HTTP: bin.HTTP, Token: set.Oanda.Token, Account: set.Oanda.Account, Live: set.Oanda.Live},
 		bq:    market.Biquote{HTTP: bin.HTTP},
+		dv:    market.Deriv{HTTP: bin.HTTP},
 		tq:    tq, post: post, file: file, set: set,
 		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
@@ -351,6 +359,7 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		nse: stockDir{file: "nse-symbols.csv", parse: market.ParseNSEList,
 			fetch: func(ctx context.Context) ([]byte, error) { return market.NSEList(ctx, bin.HTTP) }},
 		bqFetch:        func(ctx context.Context) ([]byte, error) { return market.BiquoteList(ctx, bin.HTTP) },
+		dvFetch:        func(ctx context.Context) ([]byte, error) { return market.DerivList(ctx, bin.HTTP) },
 		spawn:          func(f func()) { go f() },
 		infos:          map[string]market.Symbol{},
 		quotes:         map[string]market.Ticker{},
@@ -458,6 +467,7 @@ func (a *application) start() {
 	a.loadStocks()
 	a.loadOanda()
 	a.loadBiquote()
+	a.loadDeriv()
 	a.loadIcons(false)
 	a.spawn(a.syncClock)
 	a.watchUpdates()
@@ -1104,8 +1114,8 @@ func (a *application) foundFor(query string) *foundCache {
 	if !f.done || f.q != q || f.gen != a.searchGen || !slices.Equal(f.watch, watch) {
 		pairs := slices.Concat(a.all, a.perps, a.others)
 		if q == "" {
-			hits := browseHits(pairs, watch, a.oandaList, a.bqList)
-			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits, a.oandaKinds, a.bqKinds)}
+			hits := browseHits(pairs, watch, a.oandaList, a.bqList, a.dvList)
+			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits, a.oandaKinds, a.bqKinds, a.dvKinds)}
 			return f
 		}
 		local := localMarkets
@@ -1115,8 +1125,8 @@ func (a *application) foundFor(query string) *foundCache {
 		if in, ok := market.B3Share(q); ok { // a B3 ticker: petr4
 			local = slices.Concat(local, []market.Instrument{in})
 		}
-		hits := searchAll(q, pairs, slices.Concat(local, a.oandaList, a.bqList, a.nse.list), a.stocksFor(q), a.zhFound[q], math.MaxInt)
-		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits, a.oandaKinds, a.bqKinds)}
+		hits := searchAll(q, pairs, slices.Concat(local, a.oandaList, a.bqList, a.dvList, a.nse.list), a.stocksFor(q), a.zhFound[q], math.MaxInt)
+		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits, a.oandaKinds, a.bqKinds, a.dvKinds)}
 	}
 	return f
 }
@@ -1360,6 +1370,56 @@ func (a *application) loadBiquote() {
 	})
 }
 
+// loadDeriv reads Deriv's markets from the cache folder or, a day old or
+// missing, from Deriv, keeping the old list if it does not answer.
+func (a *application) loadDeriv() {
+	if a.dvList != nil || a.dvLoading || time.Since(a.dvFailed) < iconRetry {
+		return
+	}
+	a.dvLoading = true
+	file, fetch := "", a.dvFetch
+	if a.icons.dir != "" {
+		file = filepath.Join(a.icons.dir, "deriv-symbols.json")
+	}
+	a.spawn(func() {
+		var list []market.Instrument
+		var kinds map[string]string
+		fresh := false
+		if fi, err := os.Stat(file); file != "" && err == nil {
+			if data, err := os.ReadFile(file); err == nil {
+				list, kinds, _ = market.ParseDerivList(data)
+				fresh = list != nil && time.Since(fi.ModTime()) < iconListAge
+			}
+		}
+		if !fresh {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			data, err := fetch(ctx)
+			cancel()
+			if err == nil {
+				if got, gotKinds, err := market.ParseDerivList(data); err == nil && len(got) > 0 {
+					list, kinds = got, gotKinds
+					if file != "" {
+						writeFile(file, data)
+					}
+				}
+			}
+		}
+		byID := make(map[string]int, len(list))
+		for i, in := range list {
+			byID[in.ID] = i
+		}
+		a.post(func() {
+			a.dvLoading = false
+			if list == nil {
+				a.dvFailed = time.Now()
+				return
+			}
+			a.dvList, a.dvByID, a.dvKinds = list, byID, dvSectionsOf(kinds)
+			a.searchGen++
+		})
+	})
+}
+
 // searchUS asks Yahoo for the US stocks query names, a moment after the
 // typing stops, while Nasdaq's list is not in. Answers are kept by query.
 func (a *application) searchUS(query string) {
@@ -1536,6 +1596,8 @@ func (a *application) feedOf(sym string) market.Feed {
 		return a.oanda
 	case market.IsBiquote(sym):
 		return a.bq
+	case market.IsDeriv(sym):
+		return a.dv
 	}
 	ex, _ := market.ExchangeOf(sym)
 	return ex.Feed(a.bin.HTTP, sym)
@@ -1598,6 +1660,8 @@ func byFeed(names []string) (groups [][]string) {
 			return "oanda"
 		case market.IsBiquote(n):
 			return "biquote"
+		case market.IsDeriv(n):
+			return "deriv"
 		}
 		ex, _ := market.ExchangeOf(n)
 		if market.IsPerp(n) {
@@ -1613,7 +1677,7 @@ func byFeed(names []string) (groups [][]string) {
 	for _, ex := range market.Exchanges {
 		order = append(order, ex.Name, ex.Name+".P")
 	}
-	for _, s := range append(order, "yahoo", "east", "cnfuture", "oanda", "biquote") {
+	for _, s := range append(order, "yahoo", "east", "cnfuture", "oanda", "biquote", "deriv") {
 		if g := by[s]; len(g) > 0 {
 			groups = append(groups, g)
 		}
@@ -1942,6 +2006,9 @@ func (a *application) tick(sym string) float64 {
 	if i, ok := a.bqByID[sym]; ok && a.bqList[i].Tick > 0 {
 		return a.bqList[i].Tick // the search knows its markets' steps before they are opened
 	}
+	if i, ok := a.dvByID[sym]; ok && a.dvList[i].Tick > 0 {
+		return a.dvList[i].Tick
+	}
 	in, _ := market.InstrumentOf(sym)
 	return in.Tick
 }
@@ -1960,6 +2027,15 @@ func (a *application) after(sym string) string {
 		}
 		if i, ok := a.oandaByID[sym]; ok && a.oandaList[i].Name != "" {
 			return " " + lang.T(a.oandaList[i].Name)
+		}
+		return ""
+	}
+	if market.IsDeriv(sym) { // what it is, as Deriv names it: "Volatility 75 Index"
+		if s, ok := a.infos[sym]; ok && s.Desc != "" {
+			return " " + s.Desc
+		}
+		if i, ok := a.dvByID[sym]; ok && a.dvList[i].Name != "" {
+			return " " + a.dvList[i].Name
 		}
 		return ""
 	}
@@ -2048,6 +2124,9 @@ func venue(sym string) string {
 	if market.IsBiquote(sym) {
 		return "Biquote"
 	}
+	if market.IsDeriv(sym) {
+		return "Deriv"
+	}
 	in, ok := market.InstrumentOf(sym)
 	where := lang.T(cmp.Or(in.Venue, "美股"))
 	ex, _ := market.ExchangeOf(sym)
@@ -2078,6 +2157,9 @@ func exchangeTag(sym string) string {
 	}
 	if market.IsBiquote(sym) {
 		return "Biquote"
+	}
+	if market.IsDeriv(sym) {
+		return "Deriv"
 	}
 	if ex, ok := market.ExchangeOf(sym); ok && ex.Prefix != "" {
 		return ex.Name

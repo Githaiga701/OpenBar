@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"candle/keychain"
 )
 
 // settings are kept between runs in %APPDATA%\OpenBar\settings.json, and on
@@ -44,8 +46,8 @@ type settings struct {
 	// Unadjusted shows A shares' and Hong Kong's days, weeks and months as
 	// traded (不复权), not adjusted from the newest back (前复权).
 	Unadjusted bool `json:",omitempty"`
-	// TqUser and TqPass are the 快期 account China's futures come with,
-	// kept as they are typed, as the rest of the file.
+	// TqUser and TqPass are the 快期 account China's futures come with. The
+	// file keeps TqPass empty where the system keychain holds it.
 	TqUser, TqPass string `json:",omitempty"`
 	// Sections are the watchlist's sections in the order they show, by key
 	// (crypto, futures, us); Folded those folded away.
@@ -330,9 +332,16 @@ func appDir(base string) string {
 }
 
 // loadSettings reads the file; what is missing or damaged keeps its default.
-func loadSettings(file string) settings {
+// The secrets come from the system keychain (settings_secrets.go).
+func loadSettings(file string) settings { return loadSettingsWith(file, keychain.Default) }
+
+func loadSettingsWith(file string, ks keychain.Store) settings {
 	data, _ := os.ReadFile(file)
-	return parseSettings(data)
+	s := parseSettings(data)
+	if file != "" {
+		secretsFromKeychain(&s, ks)
+	}
+	return s
 }
 
 // parseSettings are the settings data holds, as a settings file or a
@@ -434,9 +443,14 @@ var settingsJSON = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 // an antivirus or a synced folder can hold the file a moment, failing the
 // rename: it is tried a few more times, 150ms in all.
 func saveSettings(file string, s settings) error {
+	return saveSettingsWith(file, s, keychain.Default)
+}
+
+func saveSettingsWith(file string, s settings, ks keychain.Store) error {
 	if file == "" {
 		return nil
 	}
+	s = secretsToKeychain(s, ks)
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}

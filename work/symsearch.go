@@ -67,6 +67,45 @@ func bqKindSection(kind string) string {
 	return ""
 }
 
+// dvSections are Deriv's own markets, as the search parts them, its
+// synthetic indices first: what it alone quotes.
+var dvSections = []watchSection{
+	{"dv_synthetic", "Deriv 合成指数"},
+	{"dv_forex", "Deriv 外汇"},
+	{"dv_index", "Deriv 指数"},
+	{"dv_commodity", "Deriv 商品"},
+	{"dv_crypto", "Deriv 加密"},
+}
+
+// dvSectionsOf is Deriv's markets as the sections the search files them in.
+func dvSectionsOf(kinds map[string]string) map[string]string {
+	out := make(map[string]string, len(kinds))
+	for id, kind := range kinds {
+		if sec := dvKindSection(kind); sec != "" {
+			out[id] = sec
+		}
+	}
+	return out
+}
+
+// dvKindSection is the section Deriv's market goes in, "" for one we do not
+// know.
+func dvKindSection(kind string) string {
+	switch kind {
+	case "synthetic_index":
+		return "dv_synthetic"
+	case "forex":
+		return "dv_forex"
+	case "indices", "stock_indices":
+		return "dv_index"
+	case "commodities":
+		return "dv_commodity"
+	case "cryptocurrency":
+		return "dv_crypto"
+	}
+	return ""
+}
+
 // sectionLabel is the name a section shows under, a data source's own kind
 // among them and one of ours where the search parts one out.
 func sectionLabel(key string) string {
@@ -75,8 +114,10 @@ func sectionLabel(key string) string {
 		return "Oanda"
 	case "bq":
 		return "Biquote"
+	case "deriv":
+		return "Deriv"
 	}
-	for _, list := range [][]watchSection{sections, oandaSections, bqSections} {
+	for _, list := range [][]watchSection{sections, oandaSections, bqSections, dvSections} {
 		if i := slices.IndexFunc(list, func(s watchSection) bool { return s.key == key }); i >= 0 {
 			return list[i].label
 		}
@@ -112,6 +153,7 @@ var searchVenues = []struct {
 	{option{"BMFBOVESPA", "B3"}, "br"},
 	{option{"Oanda", "Oanda"}, "oanda"},
 	{option{"Biquote", "Biquote"}, "bq"},
+	{option{"Deriv", "Deriv"}, "deriv"},
 }
 
 func symbolExchange(sym string) string {
@@ -120,6 +162,9 @@ func symbolExchange(sym string) string {
 	}
 	if market.IsBiquote(sym) {
 		return "Biquote"
+	}
+	if market.IsDeriv(sym) {
+		return "Deriv"
 	}
 	if ex, ok := market.ExchangeOf(sym); ok {
 		return ex.Name
