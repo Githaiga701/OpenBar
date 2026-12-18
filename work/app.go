@@ -299,6 +299,9 @@ type application struct {
 	indAlertSeries  map[int64]*series
 	alertID         int64
 	webhookHTTP     *http.Client // posts the alerts' webhooks
+	telegramBase    string       // the Bot API's host, "" for Telegram's; for the tests
+	channelsBefore  channelSettings
+	channelStatus   [2]string // what the 通知 page's Telegram and email tests last said
 
 	// Per-symbol chart notes / trade journal: see notes.go.
 	notesOpen  bool

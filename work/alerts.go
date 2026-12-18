@@ -47,6 +47,9 @@ type priceAlert struct {
 	NoDesktop   bool    `json:"noDesktop,omitempty"`
 	Webhook     string  `json:"webhook,omitempty"`
 	WebhookErr  string  `json:"webhookErr,omitempty"` // why the last POST failed
+	Telegram    bool    `json:"telegram,omitempty"`   // sent to the Telegram chat of 设置 › 通知
+	Email       bool    `json:"email,omitempty"`      // mailed to the address of 设置 › 通知
+	SendErr     string  `json:"sendErr,omitempty"`    // why the last Telegram or email did not go
 	ExpiresAt   int64   `json:"expiresAt,omitempty"`
 	Once        bool    `json:"once"`
 	Active      bool    `json:"active"`
@@ -192,6 +195,10 @@ func (a *application) fireAlert(al priceAlert, close float64, barT int64, script
 		}
 		a.notifyDesktop(lang.T("OpenBar 价格警报"), body)
 	}
+	if al.Telegram || al.Email {
+		id := al.ID
+		a.sendChannels(al.Telegram, al.Email, lang.F("OpenBar 警报：%s", a.alertText(al)), cmp.Or(msg, text), func(why string) { a.channelSent(id, why) })
+	}
 	if al.Webhook != "" {
 		id, hook, body, client := al.ID, al.Webhook, cmp.Or(msg, text), a.webhookHTTP
 		a.spawn(func() {
@@ -284,6 +291,22 @@ func (a *application) webhookSent(id int64, err error) {
 	}
 	if a.set.Alerts[i].WebhookErr != why {
 		a.set.Alerts[i].WebhookErr = why
+		a.save()
+	}
+}
+
+// channelSent keeps how alert id's Telegram message or email went, and says
+// when one failed.
+func (a *application) channelSent(id int64, why string) {
+	i := slices.IndexFunc(a.set.Alerts, func(al priceAlert) bool { return al.ID == id })
+	if i < 0 {
+		return
+	}
+	if why != "" {
+		a.notify(lang.F("警报没发出去：%s", why), "")
+	}
+	if a.set.Alerts[i].SendErr != why {
+		a.set.Alerts[i].SendErr = why
 		a.save()
 	}
 }
@@ -609,6 +632,8 @@ type alertForm struct {
 	symbol, target, cond, price, note string
 	repeat                            bool // fires every time, not once
 	noToast, noDesktop, hook          bool
+	telegram, email                   bool
+	tgReady, mailReady                bool // 设置 › 通知 has what each takes, as the form is sent
 	webhook                           string
 	expiry                            string // a key of alertExpiries, or "keep" the alert's own
 	editID                            int64
@@ -625,6 +650,18 @@ var alertExpiryDays = map[string]int{"1d": 1, "7d": 7, "30d": 30}
 func (f *alertForm) fill(al *priceAlert, now time.Time) bool {
 	al.Note, al.Once = strings.TrimSpace(f.note), !f.repeat
 	al.NoToast, al.NoDesktop = f.noToast, f.noDesktop
+	if f.telegram && !f.tgReady {
+		f.err = lang.T("先在「设置 › 通知」里填好 Telegram 机器人和聊天 ID")
+		return false
+	}
+	if f.email && !f.mailReady {
+		f.err = lang.T("先在「设置 › 通知」里填好邮箱")
+		return false
+	}
+	if al.Telegram != f.telegram || al.Email != f.email {
+		al.SendErr = ""
+	}
+	al.Telegram, al.Email = f.telegram, f.email
 	hook := ""
 	if f.hook {
 		hook = strings.TrimSpace(f.webhook)
@@ -660,7 +697,7 @@ func (a *application) openAlerts(price float64) {
 	a.alertsOpen = true
 	f := a.af
 	a.af = alertForm{symbol: a.symbol, target: "price", cond: cmp.Or(f.cond, "cross"), repeat: f.repeat, price: text, focus: true,
-		noToast: f.noToast, noDesktop: f.noDesktop, hook: f.hook, webhook: f.webhook}
+		noToast: f.noToast, noDesktop: f.noDesktop, hook: f.hook, webhook: f.webhook, telegram: f.telegram, email: f.email}
 }
 
 // editAlert opens the alerts with al in the form, to change.
@@ -669,6 +706,7 @@ func (a *application) editAlert(al priceAlert) {
 	f := a.af
 	a.af = alertForm{symbol: al.Symbol, target: "price", cond: cmp.Or(al.Cond, "cross"), repeat: !al.Once, note: al.Note,
 		noToast: al.NoToast, noDesktop: al.NoDesktop, hook: al.Webhook != "", webhook: cmp.Or(al.Webhook, f.webhook),
+		telegram: al.Telegram, email: al.Email,
 		editID: al.ID, focus: true}
 	if al.ExpiresAt > 0 {
 		a.af.expiry = "keep"
@@ -966,6 +1004,12 @@ func (a *application) alertFormView(t *ui.Theme, k palette, f *alertForm) {
 			desktopValue := ui.NewSignal(!f.noDesktop)
 			ui.Checkbox(desktopValue, lang.T("桌面通知")).OnChange(func() { f.noDesktop = !desktopValue.Peek() }).Key("alert-desktop").Style(mygostyle.NoShrink(true))
 
+			tgValue := ui.NewSignal(f.telegram)
+			ui.Checkbox(tgValue, "Telegram").OnChange(func() { f.telegram = tgValue.Peek() }).Key("alert-telegram").Style(mygostyle.NoShrink(true))
+
+			mailValue := ui.NewSignal(f.email)
+			ui.Checkbox(mailValue, lang.T("邮件")).OnChange(func() { f.email = mailValue.Peek() }).Key("alert-email").Style(mygostyle.NoShrink(true))
+
 			hookValue := ui.NewSignal(f.hook)
 			ui.Checkbox(hookValue, "Webhook").OnChange(func() { f.hook = hookValue.Peek() }).Key("alert-hook").Style(mygostyle.NoShrink(true))
 			ui.Show(hookValue, func() {
@@ -1001,6 +1045,7 @@ func (a *application) alertFormView(t *ui.Theme, k palette, f *alertForm) {
 func (a *application) submitAlert() {
 	defer a.publishUI()
 	f := &a.af
+	f.tgReady, f.mailReady = a.telegram().Ready(), a.email().Ready()
 	if f.editID != 0 {
 		a.saveEditedAlert()
 		return
@@ -1195,12 +1240,21 @@ func (a *application) alertRow(t *ui.Theme, k palette, al priceAlert) {
 			if al.WebhookErr != "" {
 				spans = append(spans, ui.Span{Text: " · " + lang.F("Webhook 失败：%s", al.WebhookErr), Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.TextColor(k.down))})
 			}
+			if al.SendErr != "" {
+				spans = append(spans, ui.Span{Text: " · " + lang.F("发送失败：%s", al.SendErr), Style: mygostyle.Of(mygostyle.FontSize(11), mygostyle.TextColor(k.down))})
+			}
 			rest := ""
 			if al.ExpiresAt > 0 {
 				rest += " · " + lang.F("到 %s 为止", a.alertTime(al.ExpiresAt))
 			}
 			if al.Webhook != "" && al.WebhookErr == "" {
 				rest += " · Webhook"
+			}
+			if al.Telegram && al.SendErr == "" {
+				rest += " · Telegram"
+			}
+			if al.Email && al.SendErr == "" {
+				rest += " · " + lang.T("邮件")
 			}
 			if al.Note != "" {
 				rest += " · " + strings.Join(strings.Fields(al.Note), " ")

@@ -1230,7 +1230,8 @@ func (a *application) notifyRealTrade(action realAction, message string, err err
 	if action.Auto && action.NotifyCustom {
 		cfg = &action.Notify
 	}
-	if !cfg.On && strings.TrimSpace(cfg.Webhook) == "" {
+	ch := a.set.Channels
+	if !cfg.On && strings.TrimSpace(cfg.Webhook) == "" && !ch.TradeTelegram && !ch.TradeEmail {
 		return
 	}
 	kind := map[string]string{
@@ -1257,6 +1258,11 @@ func (a *application) notifyRealTrade(action realAction, message string, err err
 		a.notify(body, "")
 		a.notifyDesktop(title, body)
 	}
+	a.sendChannels(ch.TradeTelegram, ch.TradeEmail, "OpenBar · "+title, body, func(why string) {
+		if why != "" {
+			a.notify(lang.F("成交通知没发出去：%s", why), "")
+		}
+	})
 	hook := strings.TrimSpace(cfg.Webhook)
 	if hook == "" {
 		return

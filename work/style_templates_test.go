@@ -61,3 +61,26 @@ func TestStyleLineSettingsFix(t *testing.T) {
 		t.Fatal("gridPattern or lineW")
 	}
 }
+
+// The background takes a color, and a second one for a gradient.
+func TestBackgroundWells(t *testing.T) {
+	a := testApp()
+	tt := newTester(a, true)
+	openSettings(t, tt, "图表")
+	if r := findBounds(t, tt, "背景"); r.W <= 0 {
+		t.Fatalf("the background's well has no size: %+v", r)
+	}
+	if _, ok := tt.Find("背景底部颜色"); ok {
+		t.Fatal("a solid background has a second well")
+	}
+	click(t, tt, "纯色")
+	click(t, tt, "渐变")
+	if !a.set.Chart.BgGradient {
+		t.Fatal("渐变 not set")
+	}
+	if r := findBounds(t, tt, "背景底部颜色"); r.W <= 0 {
+		t.Fatalf("the gradient's second well has no size: %+v", r)
+	}
+	click(t, tt, "背景")
+	tt.Frame()
+}

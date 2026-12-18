@@ -43,6 +43,7 @@ var settingsPages = []struct {
 	{"坐标", scaleIcon, (*application).scalesPage, true},
 	{"样式模板", layersIcon, (*application).styleTemplatesPage, false},
 	{"数据源", dataIcon, (*application).dataPage, false},
+	{"通知", bellIcon, (*application).notificationsPage, false},
 	{"本地接口", apiIcon, (*application).apiPage, false},
 	{"同步", syncIcon, (*application).syncPage, false},
 	{"交易", tradeIcon, (*application).tradePage, false},
@@ -56,6 +57,8 @@ func (a *application) openSettings() {
 	defer a.publishUI()
 	a.before, a.editing, a.dialog = a.set.Chart, true, true
 	a.oandaBefore = a.set.Oanda
+	a.channelsBefore = a.set.Channels
+	a.channelStatus = [2]string{}
 	a.beforeTq = [2]string{a.set.TqUser, a.set.TqPass}
 	a.beforeAPI, a.beforeAPIPort = a.set.LocalAPI, a.set.LocalAPIPort
 	a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
@@ -120,6 +123,7 @@ func (a *application) closeSettings(keep bool) {
 		}
 		a.set.Chart = a.before
 		a.set.Oanda = a.oandaBefore
+		a.set.Channels = a.channelsBefore
 		a.set.TqUser, a.set.TqPass = a.beforeTq[0], a.beforeTq[1]
 		a.set.LocalAPI, a.set.LocalAPIPort = a.beforeAPI, a.beforeAPIPort
 		a.apiPortInput = strconv.Itoa(localAPIPort(a.set.LocalAPIPort))
@@ -433,6 +437,12 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 	st := &a.set.Chart
 	section(t, "背景和网格")
 	row("背景", func() {
+		// The wells first, as every other row has them: TradingView's Solid /
+		// Gradient after them.
+		a.well("背景", func() (s.Color, hexColor) { return st.Background.or(k.bg), st.Background }, func(h hexColor) { st.Background = h })
+		if st.BgGradient {
+			a.well("背景底部颜色", func() (s.Color, hexColor) { return st.Background2.or(k.bg), st.Background2 }, func(h hexColor) { st.Background2 = h })
+		}
 		kind := ""
 		if st.BgGradient {
 			kind = "gradient"
@@ -441,10 +451,6 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 			st.BgGradient = v == "gradient"
 			a.settingsRevision++ // the second color's well shows or goes
 		}).Style(s.Width(120))
-		a.well("背景", func() (s.Color, hexColor) { return st.Background.or(k.bg), st.Background }, func(h hexColor) { st.Background = h })
-		if st.BgGradient {
-			a.well("背景底部颜色", func() (s.Color, hexColor) { return st.Background2.or(k.bg), st.Background2 }, func(h hexColor) { st.Background2 = h })
-		}
 	})
 	a.checkRow(&st.VertGrid, "垂直网格线", func() {
 		a.well("垂直网格线颜色", func() (s.Color, hexColor) { return st.VertColor.or(k.grid), st.VertColor }, func(h hexColor) { st.VertColor = h })

@@ -168,6 +168,9 @@ type settings struct {
 	// TradeNotify sends a desktop notification and an optional webhook for
 	// every live order's result. See strategy_live.go.
 	TradeNotify notifySettings `json:",omitempty"`
+	// Channels are where alerts go beyond the desktop: Telegram and email.
+	// See notifications.go.
+	Channels channelSettings `json:",omitempty"`
 
 	// OrderConfirm holds the per-action switches for live trade review
 	// dialogs. They are stored as "skip" flags so a settings file written by

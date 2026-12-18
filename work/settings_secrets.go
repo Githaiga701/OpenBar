@@ -14,6 +14,8 @@ import (
 const (
 	tqPassAccount     = "china-futures-password"
 	oandaTokenAccount = "oanda-token"
+	telegramAccount   = "telegram-bot-token"
+	smtpPassAccount   = "smtp-password"
 )
 
 // secretsRead are the accounts whose keychain entry was read, or found
@@ -25,7 +27,8 @@ var secretsRead = struct {
 }{ok: map[string]bool{}}
 
 func settingsSecretFields(s *settings) map[string]*string {
-	return map[string]*string{tqPassAccount: &s.TqPass, oandaTokenAccount: &s.Oanda.Token}
+	return map[string]*string{tqPassAccount: &s.TqPass, oandaTokenAccount: &s.Oanda.Token,
+		telegramAccount: &s.Channels.TelegramToken, smtpPassAccount: &s.Channels.SMTPPass}
 }
 
 // secretsFromKeychain fills the fields the file left empty.
