@@ -669,7 +669,7 @@ func (a *application) drawPane(p *ui.Painter, r ui.Rect, ind *indicator, x func(
 			continue
 		}
 		if st.HorzGrid {
-			p.Line(r.X, yy, r.X+r.W, yy, px, st.HorzColor.or(k.grid))
+			dash(p, r.X, yy, r.X+r.W, yy, px, st.HorzColor.or(k.grid), st.gridPattern())
 		}
 		if st.NoOverlap && covered(yy, taken) {
 			continue

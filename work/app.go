@@ -217,8 +217,11 @@ type application struct {
 	// A template or a workspace being named, to keep.
 	tplNaming, tplFocus bool
 	tplName             string
-	wsNaming, wsFocus   bool
-	wsName              string
+	// The settings' 样式模板 page naming the style to keep.
+	styleNaming, styleFocus bool
+	styleName               string
+	wsNaming, wsFocus       bool
+	wsName                  string
 
 	// A drawing's settings: the dialog, the drawing and its market's
 	// drawings as they were, for 取消 and 撤销, the tab, and its points'

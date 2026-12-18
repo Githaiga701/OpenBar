@@ -49,6 +49,10 @@ func fixKept(s *settings) {
 	for i := range s.Templates {
 		s.Templates[i].Indicators = fixIndicators(s.Templates[i].Indicators)
 	}
+	s.StyleTemplates = keepNamed(s.StyleTemplates, styleTemplateName)
+	for i := range s.StyleTemplates {
+		s.StyleTemplates[i].Style.fix()
+	}
 	s.Workspaces = keepNamed(s.Workspaces, func(w *workspace) string { return w.Name })
 	s.Workspaces = slices.DeleteFunc(s.Workspaces, func(w workspace) bool { return len(w.Charts) == 0 })
 	for i := range s.Workspaces {

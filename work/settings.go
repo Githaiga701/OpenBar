@@ -110,9 +110,11 @@ type settings struct {
 
 	// Templates are indicators kept by name, Workspaces layouts with their
 	// charts: see workspace.go.
-	Templates  []indTemplate `json:",omitempty"`
-	Workspaces []workspace   `json:",omitempty"`
-	Workspace  string        `json:",omitempty"` // the one opened or saved last
+	Templates []indTemplate `json:",omitempty"`
+	// StyleTemplates are chart styles kept by name: see style_templates.go.
+	StyleTemplates []styleTemplate `json:",omitempty"`
+	Workspaces     []workspace     `json:",omitempty"`
+	Workspace      string          `json:",omitempty"` // the one opened or saved last
 	// FavIntervals are the bar sizes starred in the menu, the ones the top
 	// bar keeps a click away, in its order; CustomIntervals those of the
 	// user's own, typed over the chart, which the menu has too.

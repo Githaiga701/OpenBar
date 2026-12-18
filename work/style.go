@@ -56,8 +56,19 @@ type style struct {
 	Clock12      bool
 
 	// 版面
-	Theme                   string // "", "light", "dark"
-	Background              hexColor
+	Theme      string // "", "light", "dark"
+	Background hexColor
+	// BgGradient paints the background from Background at the top to
+	// Background2 at the bottom, as TradingView's gradient background does.
+	BgGradient              bool `json:",omitempty"`
+	Background2             hexColor
+	GridStyle               string   `json:",omitempty"` // the grid's lines: "" solid, "dashed", "dotted"
+	CrossWidth              int      `json:",omitempty"` // the crosshair's, in pixels, 1–4; 0 one
+	LastColor               hexColor // the last price's line; unset, its bar's color
+	LastStyle               string   `json:",omitempty"` // "" dashed, "dotted", "solid"
+	LastWidth               int      `json:",omitempty"` // in pixels, 1–4; 0 one
+	AxisColor               hexColor // the price and time axes' lines; unset, the theme's
+	SepColor                hexColor // the lines between the panes; unset, the theme's
 	VertGrid, HorzGrid      bool
 	VertColor, HorzColor    hexColor
 	Breaks                  bool     // a line where each day begins, on bars under a day
@@ -117,6 +128,19 @@ func defaultStyle() style {
 	}
 }
 
+// gridPattern is the grid's lines as dash draws them.
+func (st *style) gridPattern() string {
+	if st.GridStyle == "" {
+		return "solid"
+	}
+	return st.GridStyle
+}
+
+// lineW is a line width setting of 1–4 pixels in DIPs, px a pixel; 0, one.
+func (st *style) lineW(w int, px float32) float32 {
+	return float32(max(w, 1)) * px
+}
+
 // fix puts back what a damaged file leaves out of range.
 func (st *style) fix() {
 	d := defaultStyle()
@@ -145,6 +169,18 @@ func (st *style) fix() {
 	}
 	if st.DateFormat == "" {
 		st.DateFormat = d.DateFormat
+	}
+	for _, w := range []*int{&st.CrossWidth, &st.LastWidth} {
+		if *w < 0 || *w > 4 {
+			*w = 0
+		}
+	}
+	for _, ls := range []*string{&st.GridStyle, &st.LastStyle} {
+		switch *ls {
+		case "", "dashed", "dotted", "solid":
+		default:
+			*ls = ""
+		}
 	}
 	if st.BreakWidth < 1 || st.BreakWidth > 4 {
 		st.BreakWidth = d.BreakWidth
@@ -389,6 +425,8 @@ var (
 	themes      = []option{{"", "跟随系统"}, {"light", "浅色"}, {"dark", "深色"}}
 	watchPlaces = []option{{"", "放在图表右边"}, {"bottom", "放在图表下方"}, {"hidden", "隐藏"}}
 	crossStyles = []option{{"", "虚线"}, {"dotted", "点线"}, {"solid", "实线"}}
+	gridStyles  = []option{{"", "实线"}, {"dashed", "虚线"}, {"dotted", "点线"}}
+	bgKinds     = []option{{"", "纯色"}, {"gradient", "渐变"}}
 	lineWidths  = []option{{"1", "1 像素"}, {"2", "2 像素"}, {"3", "3 像素"}, {"4", "4 像素"}}
 	textSizes   = []option{{"10", "10"}, {"11", "11"}, {"12", "12"}, {"13", "13"}, {"14", "14"}, {"15", "15"}, {"16", "16"}}
 	timeZones   = []option{

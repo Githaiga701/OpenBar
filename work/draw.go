@@ -733,15 +733,20 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 	// mid is the middle of the device pixel at v, where a one-pixel line is sharp.
 	mid := func(v float32) float32 { return midPixel(v, s) }
 	snap := func(v float32) float32 { return float32(math.Round(float64(v*s))) / s }
-	p.Fill(r, st.Background.or(k.bg), 0)
-	p.Line(mid(plot.X+plot.W), r.Y, mid(plot.X+plot.W), r.Y+r.H, px, k.line)
-	p.Line(r.X, mid(bottom), r.X+r.W, mid(bottom), px, k.line)
+	if st.BgGradient {
+		p.FillGradient(r, ui.LinearGradient{From: st.Background.or(k.bg), To: st.Background2.or(k.bg), Angle: 180}, 0)
+	} else {
+		p.Fill(r, st.Background.or(k.bg), 0)
+	}
+	axisLine, sepLine := st.AxisColor.or(k.line), st.SepColor.or(k.line)
+	p.Line(mid(plot.X+plot.W), r.Y, mid(plot.X+plot.W), r.Y+r.H, px, axisLine)
+	p.Line(r.X, mid(bottom), r.X+r.W, mid(bottom), px, axisLine)
 	for i, pn := range panes {
 		yy := mid(r.Y + pn.y)
 		if a.drag == dragSep && a.sep == i || a.drag == dragNone && over && math.Abs(float64(hy-pn.y)) <= sepGrip {
 			p.Fill(ui.Rect{X: r.X, Y: yy - 1.5, W: r.W, H: 3}, k.accent.Alpha(0.6), 0)
 		} else {
-			p.Line(r.X, yy, r.X+r.W, yy, px, k.line)
+			p.Line(r.X, yy, r.X+r.W, yy, px, sepLine)
 		}
 	}
 	bars, _ := a.displayBars()
@@ -887,7 +892,7 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 			continue
 		}
 		if st.HorzGrid {
-			p.Line(plot.X, m.y, plot.X+plot.W, m.y, px, hgrid)
+			dash(p, plot.X, m.y, plot.X+plot.W, m.y, px, hgrid, st.gridPattern())
 		}
 		if float32(math.Abs(float64(m.y-labelled))) < size+4 {
 			continue
@@ -905,7 +910,7 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 			continue
 		}
 		if st.VertGrid {
-			p.Line(xx, plot.Y, xx, bottom, px, vgrid)
+			dash(p, xx, plot.Y, xx, bottom, px, vgrid, st.gridPattern())
 		}
 		weight := 0
 		if t.level >= 2 {
@@ -989,7 +994,7 @@ func (a *application) drawChartBase(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 		a.drawGEXLevels(p, plot, y, mid, px, k)
 		a.drawBookWalls(p, plot, y, k)
 		if showLine {
-			dash(p, plot.X, mid(y(last.C)), plot.X+plot.W, mid(y(last.C)), px, lastCol, "")
+			dash(p, plot.X, mid(y(last.C)), plot.X+plot.W, mid(y(last.C)), st.lineW(st.LastWidth, px), st.LastColor.or(lastCol), st.LastStyle)
 		}
 		for _, e := range extremes {
 			dash(p, plot.X, mid(y(e)), plot.X+plot.W, mid(y(e)), px, k.cross, "dotted")
@@ -1079,9 +1084,9 @@ func (a *application) drawCrosshair(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 		slot, t := a.hoverSlot(hx)
 		cx, cy := mid(plot.X+v.x(slot, plot.W, n)), mid(r.Y+hy)
 		cross := st.Cross.or(k.cross)
-		dash(p, cx, plot.Y, cx, bottom, px, cross, st.CrossStyle)
+		dash(p, cx, plot.Y, cx, bottom, st.lineW(st.CrossWidth, px), cross, st.CrossStyle)
 		across := func(top, h float32, text string) {
-			dash(p, plot.X, cy, plot.X+plot.W, cy, px, cross, st.CrossStyle)
+			dash(p, plot.X, cy, plot.X+plot.W, cy, st.lineW(st.CrossWidth, px), cross, st.CrossStyle)
 			cly := min(max(cy, top+10), top+h-10) // the label stays on the axis
 			coverTimer(cly)
 			p.Fill(ui.Rect{X: plot.X + plot.W, Y: cly - 10, W: axisW, H: 20}, k.label, 2)
@@ -1113,10 +1118,10 @@ func (a *application) drawCrosshair(p *ui.Painter, r ui.Rect, k palette, hx, hy 
 			return
 		}
 		cross := st.Cross.or(k.cross)
-		dash(p, cx, plot.Y, cx, bottom, px, cross, st.CrossStyle)
+		dash(p, cx, plot.Y, cx, bottom, st.lineW(st.CrossWidth, px), cross, st.CrossStyle)
 		if pr := a.cross.price; a.cross.from.symbol == a.symbol && !math.IsNaN(pr) {
 			if cy := mid(y(pr)); cy >= plot.Y && cy <= plot.Y+plot.H {
-				dash(p, plot.X, cy, plot.X+plot.W, cy, px, cross, st.CrossStyle)
+				dash(p, plot.X, cy, plot.X+plot.W, cy, st.lineW(st.CrossWidth, px), cross, st.CrossStyle)
 				coverTimer(cy)
 				p.Fill(ui.Rect{X: plot.X + plot.W, Y: cy - 10, W: axisW, H: 20}, k.label, 2)
 				label(p, axisX, cy, span(priceText(pr), size+0.5, k.onLabel, 0), alignStart)

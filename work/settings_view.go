@@ -41,6 +41,7 @@ var settingsPages = []struct {
 	{"K线", candleIcon, (*application).candlesPage, true},
 	{"图表", chartIcon, (*application).chartPage, true},
 	{"坐标", scaleIcon, (*application).scalesPage, true},
+	{"样式模板", layersIcon, (*application).styleTemplatesPage, false},
 	{"数据源", dataIcon, (*application).dataPage, false},
 	{"本地接口", apiIcon, (*application).apiPage, false},
 	{"同步", syncIcon, (*application).syncPage, false},
@@ -432,13 +433,25 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 	st := &a.set.Chart
 	section(t, "背景和网格")
 	row("背景", func() {
+		kind := ""
+		if st.BgGradient {
+			kind = "gradient"
+		}
+		a.dropdown("背景类型", bgKinds, kind, func(v string) {
+			st.BgGradient = v == "gradient"
+			a.settingsRevision++ // the second color's well shows or goes
+		}).Style(s.Width(120))
 		a.well("背景", func() (s.Color, hexColor) { return st.Background.or(k.bg), st.Background }, func(h hexColor) { st.Background = h })
+		if st.BgGradient {
+			a.well("背景底部颜色", func() (s.Color, hexColor) { return st.Background2.or(k.bg), st.Background2 }, func(h hexColor) { st.Background2 = h })
+		}
 	})
 	a.checkRow(&st.VertGrid, "垂直网格线", func() {
 		a.well("垂直网格线颜色", func() (s.Color, hexColor) { return st.VertColor.or(k.grid), st.VertColor }, func(h hexColor) { st.VertColor = h })
 	})
 	a.checkRow(&st.HorzGrid, "水平网格线", func() {
 		a.well("水平网格线颜色", func() (s.Color, hexColor) { return st.HorzColor.or(k.grid), st.HorzColor }, func(h hexColor) { st.HorzColor = h })
+		a.dropdown("网格线型", gridStyles, st.GridStyle, func(v string) { st.GridStyle = v }).Style(s.Width(120))
 	})
 	a.checkRow(&st.Breaks, "交易日分隔线", func() {
 		a.well("分隔线颜色", func() (s.Color, hexColor) { return st.BreakColor.or(k.breaks()), st.BreakColor }, func(h hexColor) { st.BreakColor = h })
@@ -448,6 +461,7 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 	row("十字光标", func() {
 		a.well("十字光标颜色", func() (s.Color, hexColor) { return st.Cross.or(k.cross), st.Cross }, func(h hexColor) { st.Cross = h })
 		a.dropdown("十字光标线型", crossStyles, st.CrossStyle, func(v string) { st.CrossStyle = v }).Style(s.Width(120))
+		a.dropdown("十字光标粗细", lineWidths, strconv.Itoa(max(st.CrossWidth, 1)), func(v string) { st.CrossWidth, _ = strconv.Atoi(v) }).Style(s.Width(96))
 	})
 	a.checkRow(&st.Watermark, "水印", func() {
 		a.well("水印颜色", func() (s.Color, hexColor) { return st.WatermarkColor.or(k.text.Alpha(0.07)), st.WatermarkColor }, func(h hexColor) { st.WatermarkColor = h })
@@ -489,6 +503,14 @@ func (a *application) chartPage(t *ui.Theme, k palette) {
 	margin("底部", &st.BottomMargin, 60, "%")
 	margin("右侧", &st.RightBars, 200, "根K线")
 	a.checkRow(&st.LockEdges, "拖动和缩放不越过首尾K线", nil)
+
+	section(t, "坐标轴和分隔线")
+	row("坐标轴线", func() {
+		a.well("坐标轴线颜色", func() (s.Color, hexColor) { return st.AxisColor.or(k.line), st.AxisColor }, func(h hexColor) { st.AxisColor = h })
+	})
+	row("窗格分隔线", func() {
+		a.well("窗格分隔线颜色", func() (s.Color, hexColor) { return st.SepColor.or(k.line), st.SepColor }, func(h hexColor) { st.SepColor = h })
+	})
 }
 
 // scalesPage is the price and time axes: how they scale, what they label,
@@ -542,6 +564,13 @@ func (a *application) scalesPage(t *ui.Theme, k palette) {
 	}
 	row("时间格式", func() { a.dropdown("时间格式", clocks, clock, func(v string) { st.Clock12 = v == "12" }) })
 	a.checkRow(&st.Weekday, "标签上的星期几", nil)
+
+	section(t, "最新价线")
+	row("颜色和线型", func() {
+		a.well("最新价线颜色", func() (s.Color, hexColor) { return st.LastColor.or(k.up), st.LastColor }, func(h hexColor) { st.LastColor = h })
+		a.dropdown("最新价线线型", crossStyles, st.LastStyle, func(v string) { st.LastStyle = v }).Style(s.Width(120))
+		a.dropdown("最新价线粗细", lineWidths, strconv.Itoa(max(st.LastWidth, 1)), func(v string) { st.LastWidth, _ = strconv.Atoi(v) }).Style(s.Width(96))
+	})
 }
 
 // dayStarts are when a day may begin for the day lines. UTC's midnight
