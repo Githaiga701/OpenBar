@@ -1,0 +1,443 @@
+//@version=6
+// SMC Pro: structure (BOS, CHoCH, MSS), liquidity (EQH/EQL, sweeps), inducement,
+// order blocks scored as POIs, breaker blocks, FVGs, premium/discount, and the
+// reversal and fakeout signals built from them. Tuned for 15m and 1H.
+//
+// The stats table counts, for every order block price came back to, whether
+// price then moved "Held at" ATRs its way before closing through the block.
+// Compare POIs with plain blocks, and run it on Step Index (a random walk by
+// design) as a control: a hold rate there is what chance alone gives.
+indicator("SMC Pro", "SMC Pro", overlay = true, max_lines_count = 300, max_boxes_count = 300, max_labels_count = 300)
+
+gS = "Structure"
+swingLen = input.int(5, "Swing length", minval = 2, maxval = 50, group = gS)
+intLen = input.int(2, "Inducement pivot length", minval = 1, maxval = 10, group = gS)
+dispMult = input.float(1.2, "MSS displacement (ATR)", minval = 0.1, step = 0.1, group = gS)
+showStructure = input.bool(true, "Show BOS / CHoCH / MSS", group = gS)
+showIDM = input.bool(true, "Show inducement (IDM)", group = gS)
+showEQ = input.bool(true, "Show premium / discount", group = gS)
+
+gL = "Liquidity"
+showLiq = input.bool(true, "Show EQH / EQL", group = gL)
+eqTol = input.float(0.15, "Equal highs/lows tolerance (ATR)", minval = 0.01, step = 0.05, group = gL)
+showSweeps = input.bool(true, "Show sweeps", group = gL)
+
+gZ = "Zones"
+showOB = input.bool(true, "Show order blocks", group = gZ)
+showBB = input.bool(true, "Show breaker blocks", group = gZ)
+showFVG = input.bool(false, "Show fair value gaps", group = gZ)
+fvgMin = input.float(0.3, "FVG minimum size (ATR)", minval = 0, step = 0.1, group = gZ)
+poiMin = input.int(3, "POI minimum score (of 4)", minval = 1, maxval = 4, group = gZ)
+maxZones = input.int(20, "Zones kept", minval = 5, maxval = 60, group = gZ)
+
+gG = "Signals"
+showRev = input.bool(true, "Show reversals (sweep + CHoCH/MSS)", group = gG)
+revBars = input.int(20, "Sweep counts for a reversal within (bars)", minval = 1, maxval = 200, group = gG)
+showFake = input.bool(true, "Show fakeouts (failed BOS)", group = gG)
+fakeBars = input.int(5, "Failed BOS within (bars)", minval = 1, maxval = 50, group = gG)
+
+gT = "Stats"
+showStats = input.bool(true, "Show zone stats", group = gT)
+heldR = input.float(2.0, "Held at (ATR moved away)", minval = 0.5, step = 0.5, group = gT)
+
+gC = "Colors"
+bullColor = input.color(#089981, "Bullish", group = gC)
+bearColor = input.color(#F23645, "Bearish", group = gC)
+liqColor = input.color(#F7A600, "Liquidity", group = gC)
+idmColor = input.color(#9C27B0, "Inducement", group = gC)
+
+atr = ta.atr(14)
+
+// ── swings ────────────────────────────────────────────────────────────────
+ph = ta.pivothigh(swingLen, swingLen)
+pl = ta.pivotlow(swingLen, swingLen)
+iph = ta.pivothigh(intLen, intLen)
+ipl = ta.pivotlow(intLen, intLen)
+
+var float lastSH = na
+var int lastSHIdx = na
+var bool shBroken = true
+var float lastSL = na
+var int lastSLIdx = na
+var bool slBroken = true
+var int trend = 0
+var float lastIntHigh = na
+var int lastIntHighIdx = na
+var float lastIntLow = na
+var int lastIntLowIdx = na
+
+// Liquidity pools: every swing high (buy side, 1) and low (sell side, -1)
+// not yet taken.
+var liqPrice = array.new<float>()
+var liqIdx = array.new<int>()
+var liqDir = array.new<int>()
+var int lastBullSweep = na // a sell-side pool swept: the bullish kind
+var int lastBearSweep = na
+
+if not na(iph)
+    lastIntHigh := iph
+    lastIntHighIdx := bar_index - intLen
+if not na(ipl)
+    lastIntLow := ipl
+    lastIntLowIdx := bar_index - intLen
+
+if not na(ph)
+    float h = ph
+    int hi = bar_index - swingLen
+    if showLiq and not na(lastSH) and math.abs(h - lastSH) <= eqTol * atr
+        line.new(lastSHIdx, lastSH, hi, h, color = liqColor, style = line.style_dotted, width = 1)
+        label.new(hi, h, "EQH", color = color.new(liqColor, 100), textcolor = liqColor, style = label.style_label_down, size = size.tiny)
+    lastSH := h
+    lastSHIdx := hi
+    shBroken := false
+    array.push(liqPrice, h)
+    array.push(liqIdx, hi)
+    array.push(liqDir, 1)
+
+if not na(pl)
+    float l = pl
+    int li = bar_index - swingLen
+    if showLiq and not na(lastSL) and math.abs(l - lastSL) <= eqTol * atr
+        line.new(lastSLIdx, lastSL, li, l, color = liqColor, style = line.style_dotted, width = 1)
+        label.new(li, l, "EQL", color = color.new(liqColor, 100), textcolor = liqColor, style = label.style_label_up, size = size.tiny)
+    lastSL := l
+    lastSLIdx := li
+    slBroken := false
+    array.push(liqPrice, l)
+    array.push(liqIdx, li)
+    array.push(liqDir, -1)
+
+while array.size(liqPrice) > 40
+    array.shift(liqPrice)
+    array.shift(liqIdx)
+    array.shift(liqDir)
+
+// A sweep: the wick takes the pool, the close does not. A close through it
+// takes it for good.
+if array.size(liqPrice) > 0
+    for i = array.size(liqPrice) - 1 to 0
+        float lv = array.get(liqPrice, i)
+        int ld = array.get(liqDir, i)
+        int lx = array.get(liqIdx, i)
+        bool gone = false
+        if bar_index > lx + swingLen
+            if ld == 1 and high > lv
+                gone := true
+                if close < lv
+                    lastBearSweep := bar_index
+                    if showSweeps
+                        line.new(lx, lv, bar_index, lv, color = color.new(bearColor, 30), style = line.style_dotted, width = 1)
+                        label.new(bar_index, high, "Sweep", color = color.new(bearColor, 100), textcolor = bearColor, style = label.style_label_down, size = size.tiny)
+            if ld == -1 and low < lv
+                gone := true
+                if close > lv
+                    lastBullSweep := bar_index
+                    if showSweeps
+                        line.new(lx, lv, bar_index, lv, color = color.new(bullColor, 30), style = line.style_dotted, width = 1)
+                        label.new(bar_index, low, "Sweep", color = color.new(bullColor, 100), textcolor = bullColor, style = label.style_label_up, size = size.tiny)
+        if gone
+            array.remove(liqPrice, i)
+            array.remove(liqIdx, i)
+            array.remove(liqDir, i)
+
+// ── fair value gaps ───────────────────────────────────────────────────────
+bool bullFVG = low > high[2] and close[1] > open[1] and (low - high[2]) >= fvgMin * atr
+bool bearFVG = high < low[2] and close[1] < open[1] and (low[2] - high) >= fvgMin * atr
+var int lastBullFVG = na
+var int lastBearFVG = na
+var fvgBoxes = array.new<box>()
+var fvgDir = array.new<int>()
+if bullFVG
+    lastBullFVG := bar_index
+    if showFVG
+        array.push(fvgBoxes, box.new(bar_index - 2, low, bar_index, high[2], border_color = color.new(bullColor, 100), bgcolor = color.new(bullColor, 88), text = "FVG", text_color = color.new(bullColor, 40), text_size = size.tiny))
+        array.push(fvgDir, 1)
+if bearFVG
+    lastBearFVG := bar_index
+    if showFVG
+        array.push(fvgBoxes, box.new(bar_index - 2, low[2], bar_index, high, border_color = color.new(bearColor, 100), bgcolor = color.new(bearColor, 88), text = "FVG", text_color = color.new(bearColor, 40), text_size = size.tiny))
+        array.push(fvgDir, -1)
+if array.size(fvgBoxes) > 0
+    for i = array.size(fvgBoxes) - 1 to 0
+        box b = array.get(fvgBoxes, i)
+        int d = array.get(fvgDir, i)
+        bool filled = d == 1 ? low <= box.get_bottom(b) : high >= box.get_top(b)
+        if filled or array.size(fvgBoxes) > maxZones
+            box.delete(b)
+            array.remove(fvgBoxes, i)
+            array.remove(fvgDir, i)
+        else
+            box.set_right(b, bar_index + 3)
+
+// ── order blocks ──────────────────────────────────────────────────────────
+// state: 0 untouched, 1 touched, 2 breaker. result: 0 open, 1 held, -1 failed.
+var obBox = array.new<box>()
+var obTop = array.new<float>()
+var obBot = array.new<float>()
+var obDir = array.new<int>()
+var obState = array.new<int>()
+var obPOI = array.new<bool>()
+var obResult = array.new<int>()
+var obTouch = array.new<float>()
+var obTouchATR = array.new<float>()
+
+// counts: POIs held, POIs failed, other blocks held, other blocks failed
+var counts = array.new<int>(4, 0)
+
+settle(int i, int r) =>
+    if array.get(obResult, i) == 0 and array.get(obState, i) == 1
+        array.set(obResult, i, r)
+        int slot = (array.get(obPOI, i) ? 0 : 2) + (r == 1 ? 0 : 1)
+        array.set(counts, slot, array.get(counts, slot) + 1)
+
+newOB(int dir, int left, float top, float bot, int score) =>
+    bool poi = score >= poiMin
+    color c = dir == 1 ? bullColor : bearColor
+    string t = (poi ? "POI " : "OB ") + str.tostring(score) + "/4"
+    box b = box.new(left, top, bar_index + 5, bot, border_color = color.new(c, poi ? 0 : 50), border_width = poi ? 2 : 1, bgcolor = color.new(c, poi ? 78 : 88), text = t, text_color = c, text_size = size.tiny, text_halign = text.align_right)
+    if not showOB
+        box.set_bgcolor(b, color.new(c, 100))
+        box.set_border_color(b, color.new(c, 100))
+        box.set_text_color(b, color.new(c, 100))
+    array.push(obBox, b)
+    array.push(obTop, top)
+    array.push(obBot, bot)
+    array.push(obDir, dir)
+    array.push(obState, 0)
+    array.push(obPOI, poi)
+    array.push(obResult, 0)
+    array.push(obTouch, na)
+    array.push(obTouchATR, na)
+
+dropOB(int i) =>
+    box.delete(array.get(obBox, i))
+    array.remove(obBox, i)
+    array.remove(obTop, i)
+    array.remove(obBot, i)
+    array.remove(obDir, i)
+    array.remove(obState, i)
+    array.remove(obPOI, i)
+    array.remove(obResult, i)
+    array.remove(obTouch, i)
+    array.remove(obTouchATR, i)
+
+// ── structure breaks ──────────────────────────────────────────────────────
+var float idmLevel = na
+var int idmIdx = na
+var int idmDir = 0
+var float pendBreak = na
+var int pendBar = na
+var int pendDir = 0
+
+float eq = (lastSH + lastSL) / 2
+bool bullBreak = not na(lastSH) and not shBroken and close > lastSH
+bool bearBreak = not na(lastSL) and not slBroken and close < lastSL
+bool revUp = false
+bool revDown = false
+bool fakeUp = false
+bool fakeDown = false
+
+if bullBreak
+    bool choch = trend == -1
+    bool disp = (close - open) >= dispMult * atr or bullFVG
+    string kind = choch ? (disp ? "MSS" : "CHoCH") : "BOS"
+    if showStructure
+        line.new(lastSHIdx, lastSH, bar_index, lastSH, color = bullColor, style = line.style_dashed, width = 1)
+        label.new(int((lastSHIdx + bar_index) / 2), lastSH, kind, color = color.new(bullColor, 100), style = label.style_label_down, textcolor = bullColor, size = size.small)
+    // the order block: the down candle with the lowest low of the leg
+    int legLen = int(math.min(math.max(bar_index - nz(lastSLIdx, bar_index), 1), 60))
+    legLen := int(math.min(legLen, bar_index))
+    int pick = -1
+    float pickLow = na
+    for k = 0 to legLen
+        if close[k] < open[k] and (na(pickLow) or low[k] < pickLow)
+            pick := k
+            pickLow := low[k]
+    if pick >= 0
+        float top = high[pick]
+        float bot = low[pick]
+        int score = 1
+        score += not na(lastBullSweep) and bar_index - lastBullSweep <= legLen + swingLen ? 1 : 0
+        score += not na(lastBullFVG) and bar_index - lastBullFVG <= legLen ? 1 : 0
+        score += not na(eq) and top <= eq ? 1 : 0
+        newOB(1, bar_index - pick, top, bot, score)
+    if choch and not na(lastBullSweep) and bar_index - lastBullSweep <= revBars
+        revUp := true
+        if showRev
+            label.new(bar_index, low, "REV ▲", color = bullColor, textcolor = color.white, style = label.style_label_up, size = size.small)
+    if not choch and not na(lastIntLow) and lastIntLowIdx > nz(lastSLIdx, 0)
+        idmLevel := lastIntLow
+        idmIdx := lastIntLowIdx
+        idmDir := 1
+    pendBreak := lastSH
+    pendBar := bar_index
+    pendDir := 1
+    trend := 1
+    shBroken := true
+
+if bearBreak
+    bool choch = trend == 1
+    bool disp = (open - close) >= dispMult * atr or bearFVG
+    string kind = choch ? (disp ? "MSS" : "CHoCH") : "BOS"
+    if showStructure
+        line.new(lastSLIdx, lastSL, bar_index, lastSL, color = bearColor, style = line.style_dashed, width = 1)
+        label.new(int((lastSLIdx + bar_index) / 2), lastSL, kind, color = color.new(bearColor, 100), style = label.style_label_up, textcolor = bearColor, size = size.small)
+    int legLen = int(math.min(math.max(bar_index - nz(lastSHIdx, bar_index), 1), 60))
+    legLen := int(math.min(legLen, bar_index))
+    int pick = -1
+    float pickHigh = na
+    for k = 0 to legLen
+        if close[k] > open[k] and (na(pickHigh) or high[k] > pickHigh)
+            pick := k
+            pickHigh := high[k]
+    if pick >= 0
+        float top = high[pick]
+        float bot = low[pick]
+        int score = 1
+        score += not na(lastBearSweep) and bar_index - lastBearSweep <= legLen + swingLen ? 1 : 0
+        score += not na(lastBearFVG) and bar_index - lastBearFVG <= legLen ? 1 : 0
+        score += not na(eq) and bot >= eq ? 1 : 0
+        newOB(-1, bar_index - pick, top, bot, score)
+    if choch and not na(lastBearSweep) and bar_index - lastBearSweep <= revBars
+        revDown := true
+        if showRev
+            label.new(bar_index, high, "REV ▼", color = bearColor, textcolor = color.white, style = label.style_label_down, size = size.small)
+    if not choch and not na(lastIntHigh) and lastIntHighIdx > nz(lastSHIdx, 0)
+        idmLevel := lastIntHigh
+        idmIdx := lastIntHighIdx
+        idmDir := -1
+    pendBreak := lastSL
+    pendBar := bar_index
+    pendDir := -1
+    trend := -1
+    slBroken := true
+
+// A BOS whose close goes back through the level within fakeBars: a fakeout.
+if pendDir != 0 and bar_index > pendBar
+    if bar_index - pendBar > fakeBars
+        pendDir := 0
+    else if pendDir == 1 and close < pendBreak
+        fakeUp := true
+        if showFake
+            label.new(bar_index, high, "Fakeout", color = color.new(bearColor, 100), textcolor = bearColor, style = label.style_label_down, size = size.small)
+        pendDir := 0
+    else if pendDir == -1 and close > pendBreak
+        fakeDown := true
+        if showFake
+            label.new(bar_index, low, "Fakeout", color = color.new(bullColor, 100), textcolor = bullColor, style = label.style_label_up, size = size.small)
+        pendDir := 0
+
+// Inducement: the first pullback inside the new leg, taken out.
+if idmDir == 1 and low < idmLevel and bar_index > idmIdx + intLen
+    if showIDM
+        line.new(idmIdx, idmLevel, bar_index, idmLevel, color = idmColor, style = line.style_dotted, width = 1)
+        label.new(bar_index, idmLevel, "IDM", color = color.new(idmColor, 100), textcolor = idmColor, style = label.style_label_up, size = size.tiny)
+    idmDir := 0
+if idmDir == -1 and high > idmLevel and bar_index > idmIdx + intLen
+    if showIDM
+        line.new(idmIdx, idmLevel, bar_index, idmLevel, color = idmColor, style = line.style_dotted, width = 1)
+        label.new(bar_index, idmLevel, "IDM", color = color.new(idmColor, 100), textcolor = idmColor, style = label.style_label_down, size = size.tiny)
+    idmDir := 0
+
+// ── order block life: touched, held or failed, flipped to breaker ─────────
+bool poiTouch = false
+if array.size(obBox) > 0
+    for i = array.size(obBox) - 1 to 0
+        box b = array.get(obBox, i)
+        float top = array.get(obTop, i)
+        float bot = array.get(obBot, i)
+        int dir = array.get(obDir, i)
+        int st = array.get(obState, i)
+        bool drop = false
+        if st == 2
+            // a breaker: the broken block, now facing the other way
+            if (dir == 1 and close < bot) or (dir == -1 and close > top)
+                drop := true
+        else if dir == 1
+            if close < bot
+                settle(i, -1)
+                if showBB
+                    array.set(obDir, i, -1)
+                    array.set(obState, i, 2)
+                    box.set_bgcolor(b, color.new(bearColor, 85))
+                    box.set_border_color(b, color.new(bearColor, 30))
+                    box.set_border_style(b, line.style_dashed)
+                    box.set_text(b, "BB")
+                    box.set_text_color(b, bearColor)
+                else
+                    drop := true
+            else
+                if st == 0 and low <= top and bar_index > box.get_left(b) + 1
+                    array.set(obState, i, 1)
+                    array.set(obTouch, i, top)
+                    array.set(obTouchATR, i, atr)
+                    poiTouch := poiTouch or array.get(obPOI, i)
+                    box.set_bgcolor(b, color.new(bullColor, 93))
+                if array.get(obState, i) == 1 and high >= array.get(obTouch, i) + heldR * array.get(obTouchATR, i)
+                    settle(i, 1)
+        else
+            if close > top
+                settle(i, -1)
+                if showBB
+                    array.set(obDir, i, 1)
+                    array.set(obState, i, 2)
+                    box.set_bgcolor(b, color.new(bullColor, 85))
+                    box.set_border_color(b, color.new(bullColor, 30))
+                    box.set_border_style(b, line.style_dashed)
+                    box.set_text(b, "BB")
+                    box.set_text_color(b, bullColor)
+                else
+                    drop := true
+            else
+                if st == 0 and high >= bot and bar_index > box.get_left(b) + 1
+                    array.set(obState, i, 1)
+                    array.set(obTouch, i, bot)
+                    array.set(obTouchATR, i, atr)
+                    poiTouch := poiTouch or array.get(obPOI, i)
+                    box.set_bgcolor(b, color.new(bearColor, 93))
+                if array.get(obState, i) == 1 and low <= array.get(obTouch, i) - heldR * array.get(obTouchATR, i)
+                    settle(i, 1)
+        if drop
+            dropOB(i)
+        else
+            box.set_right(b, bar_index + 5)
+while array.size(obBox) > maxZones
+    dropOB(0)
+
+// ── premium / discount ────────────────────────────────────────────────────
+var line eqLine = na
+var label eqLabel = na
+if showEQ and barstate.islast and not na(eq)
+    line.delete(eqLine)
+    label.delete(eqLabel)
+    int x0 = math.min(lastSHIdx, lastSLIdx)
+    eqLine := line.new(x0, eq, bar_index + 5, eq, color = color.gray, style = line.style_dotted, width = 1)
+    eqLabel := label.new(bar_index + 5, eq, close > eq ? "Premium ▲ EQ" : "Discount ▼ EQ", color = color.new(color.gray, 100), textcolor = color.gray, style = label.style_label_left, size = size.tiny)
+
+// ── stats ─────────────────────────────────────────────────────────────────
+var table stats = table.new(position.bottom_right, 3, 4, bgcolor = color.new(color.black, 80), border_width = 1)
+rate(int h, int f) =>
+    h + f == 0 ? "–" : str.tostring(math.round(100.0 * h / (h + f))) + "% of " + str.tostring(h + f)
+if showStats and barstate.islast
+    int poiHeld = array.get(counts, 0)
+    int poiFailed = array.get(counts, 1)
+    int obHeld = array.get(counts, 2)
+    int obFailed = array.get(counts, 3)
+    table.cell(stats, 0, 0, "Zone", text_color = color.white, text_size = size.small)
+    table.cell(stats, 1, 0, "Held", text_color = color.white, text_size = size.small)
+    table.cell(stats, 2, 0, "Hold rate", text_color = color.white, text_size = size.small)
+    table.cell(stats, 0, 1, "POI", text_color = color.white, text_size = size.small)
+    table.cell(stats, 1, 1, str.tostring(poiHeld), text_color = color.white, text_size = size.small)
+    table.cell(stats, 2, 1, rate(poiHeld, poiFailed), text_color = color.white, text_size = size.small)
+    table.cell(stats, 0, 2, "Other OB", text_color = color.white, text_size = size.small)
+    table.cell(stats, 1, 2, str.tostring(obHeld), text_color = color.white, text_size = size.small)
+    table.cell(stats, 2, 2, rate(obHeld, obFailed), text_color = color.white, text_size = size.small)
+    bool tuned = timeframe.isminutes and (timeframe.multiplier == 15 or timeframe.multiplier == 60)
+    table.cell(stats, 0, 3, tuned ? "15m/1H ✓" : "Tuned for 15m/1H", text_color = tuned ? color.gray : liqColor, text_size = size.tiny)
+
+// ── alerts ────────────────────────────────────────────────────────────────
+alertcondition(revUp, "Bullish reversal", "SMC Pro: sell-side sweep then bullish CHoCH/MSS on {{ticker}}")
+alertcondition(revDown, "Bearish reversal", "SMC Pro: buy-side sweep then bearish CHoCH/MSS on {{ticker}}")
+alertcondition(fakeUp, "Bullish BOS failed", "SMC Pro: bullish BOS closed back below on {{ticker}}")
+alertcondition(fakeDown, "Bearish BOS failed", "SMC Pro: bearish BOS closed back above on {{ticker}}")
+alertcondition(poiTouch, "POI touched", "SMC Pro: price reached an untouched POI on {{ticker}}")

@@ -3,3 +3,6 @@ outputs/
 *.exe
 .DS_Store
 work/candle
+
+# this machine's OpenBar sync bundle
+OpenBar-sync.json

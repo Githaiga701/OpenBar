@@ -49,6 +49,7 @@ var shippedScripts = []struct{ file, category, alias string }{
 	{"strat_supertrend", "策略", "策略 回测 超级趋势 SuperTrend Strategy Backtest"},
 	{"strat_trend", "策略", "策略 回测 趋势 跟踪 Trend Following EMA ATR Strategy Backtest"},
 	{"smc", "形态", "Smart Money Concepts 聪明钱 市场结构 BOS CHoCH FVG 订单块 Order Block LuxAlgo"},
+	{"smc_pro", "形态", "SMC Pro 聪明钱 进阶 Inducement IDM Liquidity Sweep EQH EQL Breaker Block MSS POI Premium Discount Fakeout Reversal 诱导 流动性 扫单 破坏块 假突破 反转"},
 	{"patterns", "形态", "Candlestick Patterns 蜡烛图 吞没 锤子线 十字星 启明星 黄昏星 TA-Lib"},
 	{"chan", "形态", "缠论 Chan Theory 分型 笔 线段 中枢 三买 三卖 买卖点 chanlun"},
 	{"linreg", "通道", "Linear Regression Channel 线性回归通道 回归线 R2 Pearson"},
