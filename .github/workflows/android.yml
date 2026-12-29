@@ -1,0 +1,107 @@
+name: Android
+
+# Builds OpenBar's Android app on every push and pull request. It does not
+# filter branches: the working branch here is not named "main", so a filter
+# would skip it. The APK is signed with the upload keystore when the
+# repository's secrets carry it, and debug-signed when they do not.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  apk:
+    name: Build the APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: work/go.mod
+          cache-dependency-path: work/go.sum
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android SDK components
+        run: |
+          set -euo pipefail
+          sdkmanager=""
+          for c in "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/cmdline-tools/bin/sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"; do
+            if [ -x "$c" ]; then sdkmanager="$c"; break; fi
+          done
+          if [ -z "$sdkmanager" ]; then
+            sdkmanager="$(find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -1 || true)"
+          fi
+          if [ -z "$sdkmanager" ]; then
+            echo "::error::sdkmanager not found under $ANDROID_HOME"
+            exit 1
+          fi
+          yes | "$sdkmanager" --licenses >/dev/null
+          "$sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - name: Install mygo
+        run: |
+          go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.11
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build the APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          args=(-platform android/arm64)
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${KEYSTORE_PASS:-}" ]; then
+            jks="$RUNNER_TEMP/openbar-upload.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$jks"
+            args+=(-keystore "$jks")
+            export MYGO_ANDROID_KEYSTORE_PASSWORD="$KEYSTORE_PASS"
+            export MYGO_ANDROID_KEY_PASSWORD="${KEY_PASS:-$KEYSTORE_PASS}"
+            export ANDROID_KEY_ALIAS="${KEY_ALIAS:-openbar}"
+            echo "Signing with the upload keystore."
+          else
+            echo "::notice::ANDROID_KEYSTORE_BASE64 is not set; building debug-signed."
+          fi
+          go run tools/android.go "${args[@]}"
+
+      - name: Verify and stage the APK
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apk"
+          apk="$(ls -1t outputs/android/*.apk | head -n1 || true)"
+          if [ -z "$apk" ]; then
+            echo "::error::no APK under outputs/android"
+            exit 1
+          fi
+          echo "Staging $apk"
+          cp "$apk" "$RUNNER_TEMP/apk/openbar-android-arm64.apk"
+          bt="$(ls -1d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/apk/openbar-android-arm64.apk"
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openbar-android
+          path: ${{ runner.temp }}/apk/openbar-android-arm64.apk
+          retention-days: 14
+          if-no-files-found: error
