@@ -142,6 +142,11 @@ func (a *application) charts(t *ui.Theme, k palette, area ui.Element) {
 		return
 	}
 	a.maxed = -1
+	if a.compact && n > 0 { // a phone shows one chart: the active one
+		idx := min(max(a.active, 0), n-1)
+		leaf(idx, splitBox(&split{chart: idx}).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)))
+		return
+	}
 	a.splitView(k, root, nil, leaf)
 }
 
@@ -555,7 +560,11 @@ func (a *application) maximize(i int) {
 func (a *application) layoutButton(t *ui.Theme, k palette) {
 	layout := modelValue(a, a.layoutID)
 	open := a.popup(&a.layoutMenu)
-	b := ui.ButtonBase().Key("layouts").Style(mygostyle.Height(28), mygostyle.Padding(0, 8), mygostyle.Margin(0, 6, 0, 0), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("选择布局")).Tooltip(lang.T("选择布局：一个窗口看多个图表"))
+	pad, margin := mygostyle.Padding(0, 8), mygostyle.Margin(0, 6, 0, 0)
+	if a.compact {
+		pad, margin = mygostyle.Padding(0, 6), mygostyle.Margin(0, 2, 0, 0)
+	}
+	b := ui.ButtonBase().Key("layouts").Style(mygostyle.Height(28), pad, margin, mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("选择布局")).Tooltip(lang.T("选择布局：一个窗口看多个图表"))
 	b.Style(mygostyle.Hover(mygostyle.Background(k.hover)), mygostyle.When(open, mygostyle.Background(k.chosen)))
 	b.Children(func() {
 		ui.DynamicOn(layout.Get, func(id string) {

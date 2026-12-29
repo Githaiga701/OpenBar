@@ -336,9 +336,19 @@ func (a *application) tabBar(t *ui.Theme, k palette, bar ui.TitleBar) {
 	}
 	ui.Row().Key("tab-bar").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(max(bar.Height, tabBarHeight)), mygostyle.NoShrink(true), mygostyle.Padding(0, bar.Right, 0, left), mygostyle.Align(mygostyle.End), mygostyle.Background(k.strip)).Children(func() {
 		lit := ui.NewSignal(false) // the tab before is shown or hovered: no line between
-		for i := range a.tabs {
-			lit = a.tabButton(t, k, i, lit)
+		tabs := func() {
+			for i := range a.tabs {
+				lit = a.tabButton(t, k, i, lit)
+			}
 		}
+		if a.compact {
+			// A phone's tabs scroll sideways; the + stays put, and there is no
+			// window to drag by.
+			ui.ScrollView().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(mygostyle.Fill), mygostyle.Overflow(mygostyle.ScrollX)).Children(tabs)
+			a.tabAddButton(t, k)
+			return
+		}
+		tabs()
 		a.tabAddButton(t, k)
 		// Left over: the room to drag the window by.
 		ui.Box().Style(mygostyle.Grow(1), mygostyle.Height(mygostyle.Fill)).DragWindow()
@@ -411,6 +421,9 @@ func (a *application) tabButton(t *ui.Theme, k palette, i int, afterLit *ui.Sign
 	width := modelValue(a, func() float32 { return float32(a.set.Chart.tabWidth()) })
 	slot := ui.Box().Key(fmt.Sprintf("tab-%d", i)).Style(mygostyle.Width(width.Get), mygostyle.MinWidth(tabMinWidth), mygostyle.Shrink(1), mygostyle.Height(tabHeight), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.F("显示标签 %s", label)).
 		Tooltip(lang.T("点击换品种，拖动调整顺序，中键关闭")).Drag(tabDrag{i})
+	if a.compact { // in the sideways scroll the tabs keep their width
+		slot.Style(mygostyle.NoShrink(true))
+	}
 	slot.OnDrop(func(got tabDrag, _ ui.Point) { a.moveTab(got.i, i) })
 	lit := ui.NewSignal(shown)
 	slot.Group().OnHover(func(over bool) { lit.Set(shown || over) })

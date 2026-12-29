@@ -169,7 +169,7 @@ func findWalls(b *market.Book, step float64) (wall float64, walls []bookWall) {
 // the tabs not shown's too, for the markets that stream theirs. Each frame.
 func (a *application) syncBooks() {
 	want := map[string]bool{}
-	if a.set.OrderBook && a.ob.fetchFn == nil {
+	if a.orderBookActive() && a.ob.fetchFn == nil {
 		if _, ok := a.booksOf(a.symbol); ok {
 			want[a.symbol] = true
 		}
@@ -278,7 +278,7 @@ func (a *application) streamBook(ctx context.Context, bs bookStreamer, sym strin
 				if len(depth) > 0 && f.wantDepth.Load() {
 					f.addDepth(depth)
 				}
-				if a.set.OrderBook && a.ob.Symbol == sym && a.ob.fetchFn == nil {
+				if a.orderBookActive() && a.ob.Symbol == sym && a.ob.fetchFn == nil {
 					a.ob.Book, a.ob.Loading, a.ob.Err = top, false, ""
 				}
 				a.microBook(sym, f)

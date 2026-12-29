@@ -119,6 +119,9 @@ func (a *application) pickTool(kind string) {
 		*g.last = kind
 		a.save()
 	}
+	if a.compact && a.phonePanel == "draw" && a.tool != "" { // a picked tool closes the drawer
+		a.setPhonePanel("")
+	}
 }
 
 func cloneDrawings(ds []drawing) []drawing {
@@ -535,6 +538,13 @@ func (a *application) toolsToggle(t *ui.Theme, k palette) ui.Element {
 
 // toolsColumn is the column of drawing tools on the left of the chart.
 func (a *application) toolsColumn(t *ui.Theme, k palette) {
+	a.toolsColumnWidth(t, k, toolsW, true)
+}
+
+// toolsColumnWidth is the column of drawing tools: docked at w DIPs wide on a
+// desktop, or filling what a phone's drawer gives it at 0, with its fold
+// button only when docked.
+func (a *application) toolsColumnWidth(t *ui.Theme, k palette, w float32, showToggle bool) {
 	type railState struct {
 		tool, favorites                                   string
 		last                                              [5]string
@@ -548,11 +558,13 @@ func (a *application) toolsColumn(t *ui.Theme, k palette) {
 			hidden: a.set.HideDrawings, locked: a.set.LockDrawings, fav: a.set.FavBar, tree: a.treeOpen,
 		}
 	})
-	panel(ui.Column().Key("tools-rail"), k).Style(s.Width(toolsW), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+	panel(ui.Column().Key("tools-rail"), k).Style(sidePanelStyle(w)...).Children(func() {
 		ui.ScrollView().Key("tools").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.DynamicOn(state.Get, func(railState) { a.toolControls(t, k) })
 		})
-		a.toolsToggle(t, k).Style(s.Width(s.Fill))
+		if showToggle {
+			a.toolsToggle(t, k).Style(s.Width(s.Fill))
+		}
 	})
 }
 

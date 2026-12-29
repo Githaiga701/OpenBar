@@ -64,6 +64,10 @@ func (a *application) stopGEX() {
 
 func (a *application) toggleGEX() {
 	a.setPopup(&a.toolsMenu, false)
+	if a.compact { // a phone opens it as a sheet, leaving the desktop's setting alone
+		a.setPhonePanel("gex")
+		return
+	}
 	a.set.GEX = !a.set.GEX
 	a.save()
 	a.syncGEX()
@@ -79,7 +83,7 @@ func (a *application) refreshGEX() {
 // stops following otherwise.
 func (a *application) syncGEX() {
 	coin := ""
-	if a.set.GEX {
+	if a.gexActive() {
 		coin = a.gexCoin(a.symbol)
 	}
 	if coin == a.gex.coin && (a.gex.stop != nil || coin == "") {
@@ -214,7 +218,7 @@ func (a *application) gexPanel(t *ui.Theme, k palette) {
 	state := modelValue(a, func() panelState { return panelState{a.symbol, a.gex.err, a.gex.report.at, a.gex.loading} })
 	ui.DynamicOn(state.Get, func(panelState) {
 		coin := a.gexCoin(a.symbol)
-		panel(ui.Column().Key("gex-panel"), k).Style(s.Width(gexWidth), s.Height(s.Fill), s.NoShrink(true)).
+		panel(ui.Column().Key("gex-panel"), k).Style(sidePanelStyle(gexWidth)...).
 			Label(lang.T("期权 Gamma（GEX）")).Children(func() {
 			r := a.gex.report
 			a.gexHeader(t, k, coin, r)

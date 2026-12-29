@@ -84,6 +84,8 @@ func (a *application) tradingModal(key string, dismiss func(), stillOpen func() 
 		}{panel, offset, size}
 		defer func() { movingPanel = previous }()
 		build(backdrop, panel)
+		// A phone's trading modal stays inside the window.
+		panel.Style(mygostyle.MaxWidth(func() float32 { return max(size.Get().Width-24, 240) }), mygostyle.MaxHeight(func() float32 { return max(size.Get().Height-24, 200) }))
 	})
 }
 

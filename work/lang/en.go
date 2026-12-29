@@ -1729,6 +1729,7 @@ var en = map[string]string{
 	"扫描失败": "Scan failed",
 
 	// Live L2 Order Book Depth (DOM) & Cumulative Depth Curve.
+	"盘口":     "Order book",
 	"盘口深度":   "Order book",
 	"刷新盘口":   "Refresh order book",
 	"关闭盘口深度": "Close order book",

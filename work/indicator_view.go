@@ -102,7 +102,12 @@ func (a *application) indicatorsButton(t *ui.Theme, k palette) {
 	if a.bar.fold >= foldWords {
 		pad = 7
 	}
-	b := ui.Row().Key("indicators").Style(mygostyle.Height(28), mygostyle.Padding(0, pad), mygostyle.Margin(0, 4, 0, 6), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("指标")).Tooltip(lang.T("添加指标"))
+	margin := mygostyle.Margin(0, 4, 0, 6)
+	if a.compact {
+		pad = 5
+		margin = mygostyle.Margin(0, 2, 0, 2)
+	}
+	b := ui.Row().Key("indicators").Style(mygostyle.Height(28), mygostyle.Padding(0, pad), margin, mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("指标")).Tooltip(lang.T("添加指标"))
 	switch {
 	case a.indList:
 		b.Style(mygostyle.Background(k.chosen))
@@ -549,6 +554,9 @@ func dialogBase(open *bool, fn func(backdrop, panel ui.Element), dismiss ...func
 		}{panel, off, size}
 		defer func() { movingPanel = prev }()
 		fn(backdrop, panel)
+		// A phone's dialogs stay inside the window: wide and tall as the window
+		// lets them be, never past it.
+		panel.Style(mygostyle.MaxWidth(func() float32 { return max(size.Get().Width-24, 240) }), mygostyle.MaxHeight(func() float32 { return max(size.Get().Height-24, 200) }))
 	})
 }
 
@@ -725,8 +733,18 @@ func (a *application) indicatorsDialog(t *ui.Theme, k palette) {
 		catalog := modelValue(a, func() string { return strings.Join(a.set.FavKinds, "|") })
 		owner := a.cell
 		hits := func() []*indKind { return a.indHits(a.indPage, a.indQuery) }
+		// A phone's indicator list tightens its paddings and narrows its
+		// sidebar; the closures read the window's size as it changes.
+		dynPad := func(wide, phone mygostyle.Attr) mygostyle.Attr {
+			return mygostyle.Dynamic(func() mygostyle.Attr {
+				if size.Get().Width < 600 {
+					return phone
+				}
+				return wide
+			})
+		}
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
-			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(22, 20, 0, 28), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), dynPad(mygostyle.Padding(22, 20, 0, 28), mygostyle.Padding(14, 14, 0, 16)), mygostyle.Align(mygostyle.Center)).Children(func() {
 				ui.Text(lang.T("指标")).Style(mygostyle.FontSize(22), mygostyle.FontWeight(700), mygostyle.Grow(1), mygostyle.SingleLine(true))
 				x := ui.ButtonBase().Key("关闭指标列表").Style(mygostyle.Width(34), mygostyle.Height(34), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(8), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("关闭指标列表"))
 				x.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
@@ -737,7 +755,7 @@ func (a *application) indicatorsDialog(t *ui.Theme, k palette) {
 					a.publishUI()
 				})
 			})
-			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Padding(16, 28, 10, 28)).Children(func() {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.NoShrink(true), dynPad(mygostyle.Padding(16, 28, 10, 28), mygostyle.Padding(10, 14, 8, 14))).Children(func() {
 				box := ui.Row().Key("ind-search").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(46), mygostyle.Padding(0, 14), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center), mygostyle.Radius(10), mygostyle.BorderWidth(1), mygostyle.BorderColor(k.line))
 				box.Children(func() {
 					ui.Icon(searchIcon).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true))
@@ -788,8 +806,13 @@ func (a *application) indicatorsDialog(t *ui.Theme, k palette) {
 				}
 				a.indIdx = min(a.indIdx, max(0, len(hits)-1))
 				ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Grow(1), mygostyle.MinHeight(0)).Children(func() {
-					ui.ScrollView().Key("ind-nav").Style(mygostyle.Width(220), mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true)).Children(func() {
-						ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(4, 8, 16, 20)).Children(func() {
+					ui.ScrollView().Key("ind-nav").Style(mygostyle.Width(func() float32 {
+						if size.Get().Width < 600 {
+							return 112
+						}
+						return 220
+					}), mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true)).Children(func() {
+						ui.Column().Style(mygostyle.Width(mygostyle.Fill), dynPad(mygostyle.Padding(4, 8, 16, 20), mygostyle.Padding(4, 4, 12, 12))).Children(func() {
 							a.indNavGroup(t, "个人")
 							for _, p := range []string{indPageFav, indPageMine, indPageTpl} {
 								a.indNavItem(t, k, p, searching)
@@ -801,7 +824,7 @@ func (a *application) indicatorsDialog(t *ui.Theme, k palette) {
 							}
 						})
 					})
-					ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(mygostyle.Fill), mygostyle.Padding(0, 20, 0, 8)).Children(func() {
+					ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Height(mygostyle.Fill), dynPad(mygostyle.Padding(0, 20, 0, 8), mygostyle.Padding(0, 10, 0, 8))).Children(func() {
 						a.indPane(t, k, hits, searching)
 					})
 				})

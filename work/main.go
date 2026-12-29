@@ -6,6 +6,8 @@ package main
 import (
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"time"
 	_ "time/tzdata" // the zones the settings offer, on machines without Go
 
@@ -17,6 +19,32 @@ import (
 	"candle/lang"
 	"candle/market"
 )
+
+// saveExport lets the user choose where a file the app has made goes, under
+// name. On a desktop it is the save dialog and a write; on a phone, whose
+// apps have no paths of other apps' folders, the file goes to a temporary one
+// and the system's picker copies it from there.
+func saveExport(win *mygo.Window, title, name string, data []byte, filters []mygo.FileFilter) (string, error) {
+	if runtime.GOOS != "android" {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent: win, Title: title, DefaultPath: name, Filters: filters,
+		})
+		if err != nil || path == "" {
+			return "", err
+		}
+		return path, os.WriteFile(path, data, 0o644)
+	}
+	dir, err := os.MkdirTemp("", "openbar-export")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, name)
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return "", err
+	}
+	return mygo.Dialog.SaveCopy(tmp, name)
+}
 
 func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
@@ -46,42 +74,17 @@ func main() {
 	a.copyText = mygo.Clipboard.WriteText
 	a.copyImage = mygo.Clipboard.WriteImage
 	a.saveImage = func(name string, png []byte) (string, error) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: win, Title: lang.T("保存图表图片"), DefaultPath: name,
-			Filters: []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}},
-		})
-		if err != nil || path == "" {
-			return "", err
-		}
-		return path, os.WriteFile(path, png, 0o644)
+		return saveExport(win, lang.T("保存图表图片"), name, png, []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}})
 	}
 	a.saveCSV = func(name string, data []byte) (string, error) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: win, Title: lang.T("导出 CSV 数据"), DefaultPath: name,
-			Filters: []mygo.FileFilter{{Name: "CSV", Extensions: []string{"csv"}}},
-		})
-		if err != nil || path == "" {
-			return "", err
-		}
-		return path, os.WriteFile(path, data, 0o644)
+		return saveExport(win, lang.T("导出 CSV 数据"), name, data, []mygo.FileFilter{{Name: "CSV", Extensions: []string{"csv"}}})
 	}
 	a.saveXLSX = func(name string, data []byte) (string, error) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: win, Title: lang.T("导出 Excel 文件"), DefaultPath: name,
-			Filters: []mygo.FileFilter{{Name: "Excel", Extensions: []string{"xlsx"}}},
-		})
-		if err != nil || path == "" {
-			return "", err
-		}
-		return path, os.WriteFile(path, data, 0o644)
+		return saveExport(win, lang.T("导出 Excel 文件"), name, data, []mygo.FileFilter{{Name: "Excel", Extensions: []string{"xlsx"}}})
 	}
 	jsonFiles := []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}}
 	a.syncer.saveFile = func(name string, data []byte) (string, error) {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: lang.T("导出配置"), DefaultPath: name, Filters: jsonFiles})
-		if err != nil || path == "" {
-			return "", err
-		}
-		return path, os.WriteFile(path, data, 0o644)
+		return saveExport(win, lang.T("导出配置"), name, data, jsonFiles)
 	}
 	a.syncer.openFile = func() ([]byte, error) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: lang.T("导入配置"), Filters: jsonFiles})
@@ -123,6 +126,9 @@ func main() {
 			Content:              ui.View(a.render),
 		})
 		win.OnClosed(a.shutdown)
+		// A phone's app may be ended while in the background: keep the settings
+		// on disk as it goes, so the next launch comes back as it was.
+		mygo.App.OnSaveState(func() []byte { a.save(); return nil })
 		a.start()
 	})
 	if err := mygo.App.Run(); err != nil {

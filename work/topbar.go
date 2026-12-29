@@ -54,7 +54,11 @@ func popupButtonStyle(k palette, open func() bool) s.Attr {
 // chartTypeButton shows the chart type's icon, and a menu of them all.
 func (a *application) chartTypeButton(t *ui.Theme, k palette) {
 	st := &a.set.Chart
-	b := ui.ButtonBase().Key("chart-type").Style(s.Width(32), s.Height(28), s.NoShrink(true), s.Margin(0, 2, 0, 6), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
+	margin := s.Margin(0, 2, 0, 6)
+	if a.compact {
+		margin = s.Margin(0, 2, 0, 2)
+	}
+	b := ui.ButtonBase().Key("chart-type").Style(s.Width(32), s.Height(28), s.NoShrink(true), margin, s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
 		Label(lang.T("图表类型")).Tooltip(lang.T("图表类型"))
 	open := a.popup(&a.typeMenu)
 	b.Style(popupButtonStyle(k, open.Get))
@@ -132,11 +136,15 @@ func (a *application) currentWatchButton(t *ui.Theme, k palette) {
 // Technical Screener, Strategy Tester, Chart Notes, CSV Export, Local AI API)
 // without crowding the top bar.
 func (a *application) toolsButton(t *ui.Theme, k palette) {
-	b := ui.ButtonBase().Key("tools").Style(s.Width(32), s.Height(28), s.NoShrink(true), s.Margin(0, 4, 0, 2), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
+	margin := s.Margin(0, 4, 0, 2)
+	if a.compact {
+		margin = s.Margin(0, 2, 0, 2)
+	}
+	b := ui.ButtonBase().Key("tools").Style(s.Width(32), s.Height(28), s.NoShrink(true), margin, s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer)).
 		Label(lang.T("工具")).Tooltip(lang.T("工具：盘口深度、技术扫描器、市场热力图、策略回测、交易笔记"))
 	open := a.popup(&a.toolsMenu)
 	active := modelValue(a, func() bool {
-		return a.set.OrderBook || a.set.GEX || a.scr.Open || a.mkt.Open || a.stratOpen || a.notesOpen || a.set.Paper.On || a.trading.Open || a.realTrade.On
+		return a.orderBookActive() || a.gexActive() || a.scr.Open || a.mkt.Open || a.stratOpen || a.notesOpen || a.set.Paper.On || a.trading.Open || a.realTrade.On
 	})
 	selected := func() bool { return open.Get() || active.Get() }
 	b.Style(popupButtonStyle(k, selected))
@@ -162,8 +170,8 @@ func (a *application) toolsButton(t *ui.Theme, k palette) {
 			do                   func()
 		}
 		items := []toolItem{
-			{key: "tool-orderbook", label: "盘口深度", shortcut: "Alt+D", icon: orderBookIcon, active: a.set.OrderBook, do: a.toggleOrderBook},
-			{key: "tool-gex", label: "期权 Gamma（GEX）", icon: gexIcon, active: a.set.GEX, do: a.toggleGEX},
+			{key: "tool-orderbook", label: "盘口深度", shortcut: "Alt+D", icon: orderBookIcon, active: a.orderBookActive(), do: a.toggleOrderBook},
+			{key: "tool-gex", label: "期权 Gamma（GEX）", icon: gexIcon, active: a.gexActive(), do: a.toggleGEX},
 			{key: "tool-screener", label: "技术扫描器", shortcut: "Alt+S", icon: screenerIcon, active: a.scr.Open, do: a.openScreener},
 			{key: "tool-market-map", label: "市场热力图", shortcut: "Alt+H", icon: marketMapIcon, active: a.mkt.Open, do: a.openMarketMap},
 			{key: "tool-strategy", label: "策略回测", shortcut: "Alt+B", icon: strategyIcon, active: a.stratOpen, do: func() { a.openStrategyTester(0) }},

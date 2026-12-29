@@ -41,6 +41,9 @@ func (a *application) intervalBar(t *ui.Theme, k palette) {
 		b.Style(mygostyle.Width(22), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Margin(0, 6, 0, 2))
 	} else {
 		b.Style(mygostyle.Padding(0, 6, 0, 10), mygostyle.Margin(0, 6))
+		if a.compact {
+			b.Style(mygostyle.Padding(0, 4, 0, 6), mygostyle.Margin(0, 2))
+		}
 	}
 	open := a.popup(&a.ivMenu)
 	b.Style(popupButtonStyle(k, open.Get))

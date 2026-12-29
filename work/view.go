@@ -147,6 +147,22 @@ func (a *application) render() {
 	themeState := ui.NewMemo(c.Theme)
 	paletteState := ui.NewMemo(func() palette { return makePalette(themeState.Get().Dark) })
 	a.cell = a.activeCell()
+	// A phone's panels replace the docked ones. The watch makes it now, and
+	// again as the window crosses the line; its apply runs before the tree
+	// below is built, so a.compact is right for the first frame too.
+	ui.Watch(func() bool { s := c.Size().Get(); return phoneLayout(s.Width, s.Height) }, func(v, _ bool) {
+		if a.compact == v {
+			return
+		}
+		a.compact = v
+		if !v {
+			a.phonePanel = "" // whatever a phone had open goes with it
+		}
+		a.syncOrderBook()
+		a.syncGEX()
+		a.syncBooks()
+		a.publishUI()
+	})
 	a.syncBooks()
 	replayKeys := modelValue(a, func() [3]bool { return [3]bool{a.replay.active, a.replay.picking, a.modalOpen() || a.typing()} })
 	ui.DynamicOn(replayKeys.Get, func([3]bool) { a.replayShortcuts() })
@@ -166,18 +182,19 @@ func (a *application) render() {
 		ui.DynamicOn(func() appearance { return appearance{c.Theme(), paletteState.Get(), english.Get()} }, func(theme appearance) { a.pal = theme.k; build(theme.t, theme.k) })
 	}
 	type panels struct {
-		tools, book, gex, fold bool
-		watch                  string
+		tools, book, gex, fold, compact bool
+		watch                           string
 	}
 	panelState := modelValue(a, func() panels {
-		return panels{a.set.DrawTools, a.set.OrderBook, a.set.GEX, a.set.Chart.WatchFolded, a.set.Chart.Watchlist}
+		return panels{a.set.DrawTools && !a.compact, a.set.OrderBook && !a.compact, a.set.GEX && !a.compact, a.set.Chart.WatchFolded, a.compact, a.set.Chart.Watchlist}
 	})
 	type layoutSelection struct {
 		tab, zoom int
 		layout    string
+		compact   bool
 	}
 	layoutState := modelValue(a, func() layoutSelection {
-		return layoutSelection{a.set.Tab, a.maxed, a.set.Layout}
+		return layoutSelection{a.set.Tab, a.maxed, a.set.Layout, a.compact}
 	})
 	symbol := modelValue(a, func() [2]string { cl := a.activeCell(); return [2]string{cl.symbol, cl.interval} })
 	tabCount := modelValue(a, func() int { return len(a.tabs) })
@@ -192,11 +209,12 @@ func (a *application) render() {
 		})
 		region(func(t *ui.Theme, k palette) {
 			type toolbarSelection struct {
-				symbol [2]string
-				fold   int
+				symbol  [2]string
+				fold    int
+				compact bool
 			}
 			ui.DynamicOn(func() toolbarSelection {
-				return toolbarSelection{symbol.Get(), a.foldSignal.Get()}
+				return toolbarSelection{symbol.Get(), a.foldSignal.Get(), panelState.Get().compact}
 			}, func(_ toolbarSelection) {
 				a.toolbar(t, k)
 			})
@@ -212,18 +230,22 @@ func (a *application) render() {
 				a.syncLiqs()
 				a.strategySignalHook()
 				ui.DynamicOn(func() bool { return panelState.Get().tools }, func(bool) { region(a.bottomBar) })
-				ui.Show(func() bool { return panelState.Get().watch == "bottom" }, func() {
+				ui.Show(func() bool { return panelState.Get().watch == "bottom" && !panelState.Get().compact }, func() {
 					ui.DynamicOn(func() bool { return panelState.Get().fold }, func(bool) { region(a.watchBandView) })
 				})
 			})
 			ui.Show(func() bool { return panelState.Get().book }, func() { region(a.orderBookPanel) })
 			ui.Show(func() bool { return panelState.Get().gex }, func() { region(a.gexPanel) })
-			ui.Show(func() bool { return panelState.Get().watch == "" }, func() {
+			ui.Show(func() bool { return panelState.Get().watch == "" && !panelState.Get().compact }, func() {
 				ui.DynamicOn(func() bool { return panelState.Get().fold }, func(bool) {
 					region(func(t *ui.Theme, k palette) { a.watchlist(t, k, watchCol) })
 				})
 			})
 		})
+		ui.Show(func() bool { return panelState.Get().compact }, func() {
+			region(func(t *ui.Theme, k palette) { a.phoneBottomBar(t, k) })
+		})
+		a.phoneOverlays(region)
 		a.refreshQuoteContext()
 		var cancelRefresh func()
 		var refresh func()
@@ -295,24 +317,38 @@ func (b *barFit) fit(room float32) {
 // the stream's state.
 func (a *application) toolbar(t *ui.Theme, k palette) {
 	c := ui.Current()
-	a.bar.fit(a.winW)
+	if a.compact {
+		a.bar.fold = foldStarred // a phone's top bar is always folded to its icons
+	} else {
+		a.bar.fit(a.winW)
+	}
 	var left, right ui.Element
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(titleBarHeight), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Background(k.bg)).Children(func() {
 		// No name or logo: the room goes to the market.
 		left = ui.Row().Key("bar-left").Style(mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center))
 		left.Children(func() { a.toolbarLeft(t, k) })
-		// The room to drag the window by: fit keeps dragRoom of it.
-		ui.Box().Style(mygostyle.Grow(1), mygostyle.Height(mygostyle.Fill)).DragWindow()
+		// The room to drag the window by: fit keeps dragRoom of it. A phone
+		// does not drag its window, so the room is only a spacer there.
+		if a.compact {
+			ui.Box().Style(mygostyle.Grow(1), mygostyle.Height(mygostyle.Fill))
+		} else {
+			ui.Box().Style(mygostyle.Grow(1), mygostyle.Height(mygostyle.Fill)).DragWindow()
+		}
 		right = ui.Row().Key("bar-right").Style(mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center))
 		right.Children(func() {
-			ui.DynamicOn(modelValue(a, func() updateStage { return a.upd.stage }).Get, func(updateStage) { a.updateBadge(t, k) })
-			a.snapshotButton(t, k)
-			ui.DynamicOn(modelValue(a, func() string { return a.set.Chart.Watchlist }).Get, func(string) { a.watchButton(t, k) })
-			a.gearButton(t, k)
 			type streamStatus struct {
 				state  int
 				replay bool
 				err    string
+			}
+			if a.compact {
+				a.phoneWatchButton(t, k)
+				a.gearButton(t, k)
+			} else {
+				ui.DynamicOn(modelValue(a, func() updateStage { return a.upd.stage }).Get, func(updateStage) { a.updateBadge(t, k) })
+				a.snapshotButton(t, k)
+				ui.DynamicOn(modelValue(a, func() string { return a.set.Chart.Watchlist }).Get, func(string) { a.watchButton(t, k) })
+				a.gearButton(t, k)
 			}
 			ui.DynamicOn(modelValue(a, func() streamStatus {
 				return streamStatus{a.stream, a.replay.active, a.err}
@@ -325,7 +361,7 @@ func (a *application) toolbar(t *ui.Theme, k palette) {
 	ui.Watch(func() [3]float32 {
 		return [3]float32{c.Size().Get().Width, left.Size().Get().Width, right.Size().Get().Width}
 	}, func(s, _ [3]float32) {
-		if s[1] <= 0 || s[2] <= 0 {
+		if a.compact || s[1] <= 0 || s[2] <= 0 {
 			return
 		}
 		a.bar.need[fold] = s[1] + s[2]
@@ -342,6 +378,15 @@ func (a *application) toolbarLeft(t *ui.Theme, k palette) {
 	a.intervalBar(t, k)
 	divider(k)
 	ui.DynamicOn(modelValue(a, func() string { return a.set.Chart.Type }).Get, func(string) { a.chartTypeButton(t, k) })
+	if a.compact {
+		// A phone's top bar keeps the market, the bar size, the chart's kind,
+		// and the buttons that open panels; the rest live in the tools menu.
+		a.indicatorsButton(t, k)
+		a.alertsButton(t, k)
+		a.toolsButton(t, k)
+		a.layoutButton(t, k)
+		return
+	}
 	divider(k)
 	if hasSessions(a.symbol) { // ETH or RTH
 		ui.DynamicOn(modelValue(a, func() bool {
@@ -446,7 +491,12 @@ func (a *application) headline(t *ui.Theme, k palette) {
 		w := ui.Current().ShapeText(b, mygostyle.Of(mygostyle.FontSize(15), mygostyle.FontWeight(700)), 0).Width
 		nameW = max(nameW, float32(math.Ceil(float64(w)))+1)
 	}
-	ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Gap(6), mygostyle.Padding(0, 14, 0, 6), mygostyle.Align(mygostyle.Center)).Children(func() {
+	pad := mygostyle.Padding(0, 14, 0, 6)
+	if a.compact {
+		nameW = min(nameW, 60)
+		pad = mygostyle.Padding(0, 8, 0, 2)
+	}
+	ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Gap(6), pad, mygostyle.Align(mygostyle.Center)).Children(func() {
 		name := ui.Row().Key("headline-symbol").Style(mygostyle.NoShrink(true), mygostyle.Height(28), mygostyle.Padding(0, 6, 0, 6), mygostyle.Gap(5), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("切换品种")).Tooltip(lang.F("切换品种（%sK）", cmdKey))
 		name.Style(mygostyle.Hover(mygostyle.Background(k.hover)))
 		name.Children(func() {
@@ -456,6 +506,9 @@ func (a *application) headline(t *ui.Theme, k palette) {
 		name.OnClick(func() {
 			a.openSymSearch("")
 		})
+		if a.compact {
+			return // a phone's headline is the market alone: no compare, no watch star
+		}
 		plus := ui.ButtonBase().Key("headline-compare").Style(mygostyle.Width(24), mygostyle.Height(24), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(lang.T("对比")).Tooltip(lang.T("对比或叠加品种"))
 		ink := t.TextMuted
 		switch {
@@ -585,6 +638,9 @@ func (a *application) status(t *ui.Theme, k palette) {
 		row.Style(mygostyle.Width(84))
 	} else {
 		row.Style(mygostyle.Height(28), mygostyle.Padding(0, 14, 0, 8)).Label(text).Tooltip(text)
+		if a.compact {
+			row.Style(mygostyle.Padding(0, 6, 0, 8))
+		}
 	}
 	row.Children(func() {
 		ui.Box().Style(mygostyle.Width(7), mygostyle.Height(7), mygostyle.Radius(3.5), mygostyle.Background(col))
@@ -1722,6 +1778,9 @@ func (a *application) quoteRow(t *ui.Theme, k palette, sym string, nums []shownC
 	row.OnHover(hovered.Set).OnClick(func() {
 		if sym != a.symbol {
 			a.openSynced(sym, a.interval)
+		}
+		if a.compact && a.phonePanel == "watch" { // picking a market closes the drawer
+			a.setPhonePanel("")
 		}
 	})
 	row.Style(mygostyle.Background(func() mygostyle.Color {

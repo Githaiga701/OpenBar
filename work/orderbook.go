@@ -96,6 +96,10 @@ func (a *application) stopOrderBook() {
 
 func (a *application) toggleOrderBook() {
 	a.setPopup(&a.toolsMenu, false)
+	if a.compact { // a phone opens it as a sheet, leaving the desktop's setting alone
+		a.setPhonePanel("book")
+		return
+	}
 	a.set.OrderBook = !a.set.OrderBook
 	a.save()
 	if !a.set.OrderBook {
@@ -106,7 +110,7 @@ func (a *application) toggleOrderBook() {
 }
 
 func (a *application) refreshOrderBook() {
-	if !a.set.OrderBook {
+	if !a.orderBookActive() {
 		return
 	}
 	a.stopOrderBook()
@@ -119,7 +123,7 @@ func (a *application) refreshOrderBook() {
 }
 
 func (a *application) syncOrderBook() {
-	if !a.set.OrderBook {
+	if !a.orderBookActive() {
 		a.stopOrderBook()
 		return
 	}
@@ -183,7 +187,7 @@ func (a *application) pollOrderBook(
 			return
 		}
 		a.post(func() {
-			if a.ob.Gen != gen || !a.set.OrderBook || a.ob.Symbol != sym {
+			if a.ob.Gen != gen || !a.orderBookActive() || a.ob.Symbol != sym {
 				return
 			}
 			defer a.publishUI()
@@ -224,7 +228,7 @@ func (a *application) orderBookSymbolName(sym string) string {
 
 // orderBookPanel renders the docked L2 Order Book & Depth Curve side panel.
 func (a *application) orderBookPanel(t *ui.Theme, k palette) {
-	if !a.set.OrderBook {
+	if !a.orderBookActive() {
 		return
 	}
 	if a.ob.Symbol != a.symbol {
@@ -237,7 +241,7 @@ func (a *application) orderBookPanel(t *ui.Theme, k palette) {
 	}
 	state := modelValue(a, func() panelState { return panelState{a.symbol, a.ob.Err, a.ob.Book.UpdatedAt, a.ob.Loading} })
 	ui.DynamicOn(state.Get, func(panelState) {
-		panel(ui.Column().Key("orderbook-panel"), k).Style(mygostyle.Width(orderBookWidth), mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true)).
+		panel(ui.Column().Key("orderbook-panel"), k).Style(sidePanelStyle(orderBookWidth)...).
 			Label(lang.T("盘口深度")).Children(func() {
 			a.orderBookHeader(t, k)
 

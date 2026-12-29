@@ -174,7 +174,18 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 	}
 	page := modelValue(a, func() int { return a.page })
 	revision := modelValue(a, func() int { return a.settingsRevision })
-	wh := func() float32 { return min(680, c.Size().Get().Height-48) }
+	size := c.Size()
+	wh := func() float32 { return min(680, size.Get().Height-48) }
+	// A phone's settings keep an icon-only sidebar and tighter paddings; the
+	// closures read the window's size as it changes.
+	narrowPad := func(wide, phone s.Attr) s.Attr {
+		return s.Dynamic(func() s.Attr {
+			if size.Get().Width < 600 {
+				return phone
+			}
+			return wide
+		})
+	}
 	dialogBase(&a.dialog, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.45)))
 
@@ -182,7 +193,12 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			dialogHeader(t, k, "设置", "关闭设置", func() { a.closeSettings(false) })
 			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-				ui.Column().Style(s.Width(168), s.NoShrink(true), s.Height(s.Fill), s.Padding(4, 10, 0, 12), s.Gap(2)).Children(func() {
+				ui.Column().Style(s.Width(func() float32 {
+					if size.Get().Width < 600 {
+						return 52
+					}
+					return 168
+				}), s.NoShrink(true), s.Height(s.Fill), narrowPad(s.Padding(4, 10, 0, 12), s.Padding(4, 4, 0, 6)), s.Gap(2)).Children(func() {
 					ui.DynamicOn(page.Get, func(int) {
 						for i, pg := range settingsPages {
 							a.pageButton(t, k, i, pg.label, pg.icon)
@@ -193,7 +209,7 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 					i := state[0]
 					pg := settingsPages[i]
 					ui.ScrollView().Key("settings-"+pg.label).Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Padding(0, 28, 24, 16)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), narrowPad(s.Padding(0, 28, 24, 16), s.Padding(0, 12, 24, 10))).Children(func() {
 							k := paletteFor(t.Dark)
 							st := a.set.Chart
 							k.up, k.down = st.Up.or(k.up), st.Down.or(k.down)
@@ -226,6 +242,7 @@ func (a *application) settingsDialog(t *ui.Theme, k palette) {
 
 func (a *application) pageButton(t *ui.Theme, k palette, i int, label string, icon *ui.SVG) {
 	key, label := label, lang.T(label)
+	size := ui.Current().Size()
 	b := ui.Row().Key("page-"+key).Style(s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(10), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer)).Label(label)
 	col, weight := t.Text, 400
 	switch {
@@ -237,7 +254,10 @@ func (a *application) pageButton(t *ui.Theme, k palette, i int, label string, ic
 	}
 	b.Children(func() {
 		ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(col))
-		ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Weight(weight)), s.TextColor(col), s.SingleLine(true))
+		// An icon-only sidebar on a phone; the name shows when there is room.
+		ui.Show(func() bool { return size.Get().Width >= 600 }, func() {
+			ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Weight(weight)), s.TextColor(col), s.SingleLine(true))
+		})
 	})
 	b.OnClick(func() {
 		a.page = i
@@ -265,15 +285,22 @@ const checkW = 24
 
 // row is a setting: its name, and the controls beside it.
 func row(name string, controls func()) {
+	size := ui.Current().Size()
 	ui.Row().Style(s.Width(s.Fill), s.MinHeight(40), s.Gap(12), s.Align(s.Center)).Children(func() {
-		ui.Text(lang.T(name)).Style(s.FontSize(13), s.Width(150), s.NoShrink(true))
-		ui.Row().Style(s.Grow(1), s.Gap(8), s.Align(s.Center)).Children(controls)
+		ui.Text(lang.T(name)).Style(s.FontSize(13), s.Width(func() float32 {
+			if size.Get().Width < 600 {
+				return 104
+			}
+			return 150
+		}), s.NoShrink(true))
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(controls)
 	})
 }
 
 // checkRow is a setting switched by a check box, with what else it takes
 // beside it; with nothing else its name takes the row.
 func (a *application) checkRow(on *bool, name string, controls func(), changed ...func()) {
+	size := ui.Current().Size()
 	ui.Row().Style(s.Width(s.Fill), s.MinHeight(40), s.Gap(12), s.Align(s.Center)).Children(func() {
 		onValue := ui.NewSignal(*on)
 		box := ui.Checkbox(onValue, lang.T(name)).OnChange(func() {
@@ -285,8 +312,13 @@ func (a *application) checkRow(on *bool, name string, controls func(), changed .
 			a.cell.repaintData()
 		}).Key("check-" + name)
 		if controls != nil {
-			box.Style(s.Width(150), s.Shrink(0))
-			ui.Row().Style(s.Grow(1), s.Gap(8), s.Align(s.Center)).Children(controls)
+			box.Style(s.Width(func() float32 {
+				if size.Get().Width < 600 {
+					return 104
+				}
+				return 150
+			}), s.Shrink(0))
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(controls)
 		}
 	})
 }
@@ -299,13 +331,19 @@ func (a *application) dropdown(key string, opts []option, cur string, set func(s
 	for i, o := range opts {
 		labels[i] = lang.T(o.label)
 	}
+	size := ui.Current().Size()
 	return ui.Select(selected, labels).OnChange(func() {
 		if i := slices.Index(labels, selected.Peek()); i >= 0 {
 			set(opts[i].key)
 			a.publishUI()
 			a.cell.repaintData()
 		}
-	}).Key(key).Style(s.Width(240)).Label(lang.T(key))
+	}).Key(key).Style(s.Width(func() float32 {
+		if size.Get().Width < 600 {
+			return 140
+		}
+		return 240
+	})).Label(lang.T(key))
 }
 
 // well follows the effective color, including inherited defaults.
@@ -558,7 +596,13 @@ func (a *application) scalesPage(t *ui.Theme, k palette) {
 	section(t, "时间")
 	row("时区", func() { a.dropdown("时区", timeZones, st.Zone, func(v string) { st.Zone = v }) })
 	row("一天的起点", func() {
-		a.dropdown("一天的起点", dayStarts(st), st.BreakZone, func(v string) { st.BreakZone = v }).Style(s.Width(300)).
+		size := ui.Current().Size()
+		a.dropdown("一天的起点", dayStarts(st), st.BreakZone, func(v string) { st.BreakZone = v }).Style(s.Width(func() float32 {
+			if size.Get().Width < 600 {
+				return 140
+			}
+			return 300
+		})).
 			Tooltip(lang.T("自选和顶栏里币安交易对的涨跌幅从这个时刻的价格算起（搜索结果是 24 小时）；交易日分隔线也画在这个时刻，只在 1 天以下的周期画。美股、期货、A 股、港股跟昨收比，分隔线按各自的交易时段画，不看这里；OANDA 和 biquote 的贵金属、指数 CFD、美油和天然气（以及 OANDA 的铜）按纽约 18:00 的交易时段画，布伦特原油（UKOIL、BCOUSD）和 biquote 的 LME 工业金属（铜、铝、锌、铅、镍）按伦敦 01:00 开盘画，货币对按各自日线的开盘时刻画（OANDA 是伦敦 0:00，biquote 是 UTC 0:00）"))
 	})
 	row("日期格式", func() {

@@ -92,12 +92,15 @@ type application struct {
 	// The symbol search over the charts: open, shown last frame, and whether
 	// it is adding a comparison overlay instead of switching the main symbol.
 	symSearch, symShown, symSearchCompare bool
-	exMenu                                bool    // the symbol search's menu of exchanges is open
-	winW                                  float32 // the window's width in the content's DIPs, as the last frame had it
-	bar                                   barFit  // how much the top bar folds to fit
-	watchBand                             ui.Rect // the watchlist's band under the charts, as the last frame had it
-	area                                  ui.Rect // the charts' area in the window, as the last frame had it
-	clock                                 int64   // Binance's clock minus this machine's, ms
+	exMenu                                bool                        // the symbol search's menu of exchanges is open
+	winW                                  float32                     // the window's width in the content's DIPs, as the last frame had it
+	bar                                   barFit                      // how much the top bar folds to fit
+	compact                               bool                        // the window is a phone: panels open over the charts
+	phonePanel                            string                      // the phone panel open: "watch", "book", "gex" or "draw"
+	phoneOpen                             map[string]*ui.Signal[bool] // each phone panel's open signal, kept across frames
+	watchBand                             ui.Rect                     // the watchlist's band under the charts, as the last frame had it
+	area                                  ui.Rect                     // the charts' area in the window, as the last frame had it
+	clock                                 int64                       // Binance's clock minus this machine's, ms
 
 	// The watchlist and the search.
 	infos     map[string]market.Symbol
@@ -1918,6 +1921,9 @@ func (a *application) openSymSearch(seed string) {
 	defer a.publishUI()
 	if a.symSearch {
 		return
+	}
+	if a.compact && a.phonePanel == "watch" { // the search comes over the drawer
+		a.phonePanel = ""
 	}
 	a.clearSearch()
 	a.setSearchQuery(seed)

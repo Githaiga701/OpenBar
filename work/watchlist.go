@@ -805,7 +805,13 @@ func (a *application) watchBar(t *ui.Theme, k palette) {
 		})
 		barButton("watch-columns", lang.T("自选列表的列"), lang.T("选择显示的列"), columnsIcon).Menu(a.watchColsMenu)
 		if a.set.Chart.Watchlist == "" { // the band's sits on its top edge
-			barButton("watch-fold", lang.T("折叠自选列表"), lang.T("折叠自选列表"), chevronIcon).OnClick(func() { a.foldWatch(true) })
+			barButton("watch-fold", lang.T("折叠自选列表"), lang.T("折叠自选列表"), chevronIcon).OnClick(func() {
+				if a.compact { // in the drawer there is no band to fold: it closes the drawer
+					a.setPhonePanel("")
+					return
+				}
+				a.foldWatch(true)
+			})
 		}
 	})
 	edit := modelValue(a, func() [2]string { return [2]string{a.naming.what, a.naming.old} })
