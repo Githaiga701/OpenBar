@@ -33,11 +33,12 @@ jobs:
           go-version-file: work/go.mod
           cache-dependency-path: work/go.sum
 
-      - uses: actions/setup-java@v4
+      # No Gradle cache: MyGo generates the Android Gradle project at build
+      # time, so the repository has no committed wrapper to key a cache on.
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
 
       - name: Android SDK components
         run: |
