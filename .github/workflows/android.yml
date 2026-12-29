@@ -54,7 +54,9 @@ jobs:
             echo "::error::sdkmanager not found under $ANDROID_HOME"
             exit 1
           fi
-          yes | "$sdkmanager" --licenses >/dev/null
+          # yes dies with a broken pipe once sdkmanager has its licenses and
+          # goes; pipefail would otherwise fail the step on that.
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
           "$sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
 
       - name: Install mygo
