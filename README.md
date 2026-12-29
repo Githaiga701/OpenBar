@@ -315,6 +315,13 @@ From the longest bar size the exchange has that divides them: Binance's 6 minute
   cd .. && uv run --with pillow python tools/shots.py /tmp/shots-zh docs/screenshots
   ```
 - **Signed multi-platform release**: Full step-by-step instructions for `go-winres`, `Candle.exe` shim, `mygo build` with Ed25519 updater key, and draft GitHub Release publishing are maintained in [README.zh-CN.md](README.zh-CN.md#构建开发与发版).
+- **Android app**: from the repository root, `go run tools/android.go` builds a debug-signed APK into `outputs/android/` (add `-platform android/arm64,android/x86_64` for more). A release APK is signed with an upload keystore kept **outside** the tree; its password goes in the environment and the keystore's path and alias are patched into `work/mygo.json` only for the build, then restored, so no secret is ever committed:
+  ```sh
+  # PowerShell
+  $env:MYGO_ANDROID_KEYSTORE_PASSWORD = '<keystore password>'
+  go run tools/android.go -keystore C:\path\to\openbar-upload.jks
+  ```
+  The `Android` workflow (`.github/workflows/android.yml`) builds the APK on every push and pull request, signing it with that keystore from the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD` and `ANDROID_KEY_ALIAS` repository secrets when they are set, and debug-signing when they are not.
 - **Website maintenance**: GitHub Pages publishes directly from `docs/` on `main` (zero build step). Keep [docs/index.html](docs/index.html) (English default), [docs/zh.html](docs/zh.html) (Chinese), [docs/llms.txt](docs/llms.txt), and [docs/sitemap.xml](docs/sitemap.xml) in sync.
 
 ---

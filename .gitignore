@@ -6,3 +6,9 @@ work/candle
 
 # this machine's OpenBar sync bundle
 OpenBar-sync.json
+
+# signing keystores and their credentials never belong in the tree
+*.jks
+*.keystore
+*.p12
+OpenBar-keys/
